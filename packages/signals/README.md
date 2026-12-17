@@ -53,6 +53,36 @@ const app = document.getElementById('app');
 mount(app!, menu);
 ```
 
+## Reactive children
+
+Pass a Signal when the same component instance can appear again. Only the displayed branch appears in
+`parent.children`. A hidden branch has no DOM parent, keeps its subscriptions so it can be reused, and is destroyed
+with the parent that owns its slot. Moving a branch with component methods such as `append` or `appendTo` releases it
+from the slot.
+
+```typescript
+import { $, div$ } from '@control.ts/signals';
+
+const card = div$({ txt: 'Reusable card' });
+const visibleCard = $<typeof card | null>(card);
+const panel = div$({}, visibleCard);
+
+visibleCard.value = null;
+visibleCard.value = card;
+```
+
+Pass a function when each evaluation creates a fresh component. The function can read Signals and return a component
+or `null`. The previous branch is destroyed when it is replaced or hidden. For a computed child that creates a
+fresh component, pass its render function directly in place of wrapping it in `$$`.
+
+```typescript
+import { $, div$ } from '@control.ts/signals';
+
+const page = $(1);
+const content = div$({}, () => div$({ txt: `Page ${page.value}` }));
+page.value = 2;
+```
+
 ## License
 
 сontrol.ts is licensed under the MIT License.

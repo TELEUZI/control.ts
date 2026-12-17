@@ -12,6 +12,7 @@ export class BaseComponent<
 
   public children: AnyBaseComponent[] = [];
   public parent: AnyBaseComponent | null = null;
+  private onChildRelease?: () => void;
 
   constructor(p: P, ...children: C[]) {
     super();
@@ -69,7 +70,17 @@ export class BaseComponent<
       this.parent.removeChild(this);
     }
     this._node.remove();
-    this.parent = null;
+    this.releaseParent();
+  }
+
+  public override appendTo(parent: HTMLElement): void {
+    super.appendTo(parent);
+    const owner = this.parent;
+    if (owner?.node === parent) {
+      owner.adoptChild(this, null);
+    } else {
+      this.releaseParent();
+    }
   }
 
   public override destroy(): void {
@@ -108,6 +119,7 @@ export class BaseComponent<
       this.children.splice(index, 1);
       child.parent = null;
       child.node.remove();
+      child.notifyChildRelease();
     }
   }
 
@@ -132,6 +144,25 @@ export class BaseComponent<
       newParent.children.push(this);
     }
     this.parent = newParent;
+    this.notifyChildRelease();
+  }
+
+  protected insertChildBeforeNode(child: AnyBaseComponent, reference: ChildNode | null): void {
+    this._node.insertBefore(child.node, reference);
+    const next = this.children.find(
+      (candidate) =>
+        candidate.node.parentNode === this._node &&
+        (child.node.compareDocumentPosition(candidate.node) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+    );
+    this.adoptChild(child, next ?? null);
+  }
+
+  protected trackChildRelease(child: AnyBaseComponent, onRelease: () => void): () => void {
+    child.notifyChildRelease();
+    child.onChildRelease = onRelease;
+    return () => {
+      if (child.onChildRelease === onRelease) child.onChildRelease = undefined;
+    };
   }
 
   public insertBefore(child: AnyBaseComponent, reference: AnyBaseComponent | null): void {
@@ -161,5 +192,12 @@ export class BaseComponent<
   private releaseParent(): void {
     this.parent?.removeFromChildren(this);
     this.parent = null;
+    this.notifyChildRelease();
+  }
+
+  private notifyChildRelease(): void {
+    const onRelease = this.onChildRelease;
+    this.onChildRelease = undefined;
+    onRelease?.();
   }
 }
