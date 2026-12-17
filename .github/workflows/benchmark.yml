@@ -1,0 +1,60 @@
+name: Benchmark
+
+on:
+  pull_request:
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout PR merge
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Checkout base
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: benchmark-base
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - uses: pnpm/action-setup@v6
+      - name: Install both checkouts with their lockfiles
+        run: |
+          pnpm install --frozen-lockfile
+          # Select the same pnpm version for the base when it pins an older pnpm.
+          node -e 'const fs = require("node:fs"); const file = "benchmark-base/package.json"; const manifest = require("./" + file); manifest.packageManager = require("./package.json").packageManager; fs.writeFileSync(file, JSON.stringify(manifest));'
+          pnpm --dir benchmark-base install --frozen-lockfile
+      - name: Build benchmark dependencies
+        run: |
+          pnpm --dir benchmark-base --filter @control.ts/control run build
+          pnpm --filter @control.ts/control run build
+      - name: Run the same benchmarks on base and PR
+        shell: bash
+        run: |
+          for suite in min/src/tests/instantiation.bench.ts signals/src/tests/js-framework.bench.ts; do
+            cp "packages/$suite" "benchmark-base/packages/$suite"
+          done
+          {
+            echo '## Benchmark results'
+            echo "Node $(node --version), pnpm $(pnpm --version)"
+            for variant in base pr; do
+              checkout=.
+              if [[ "$variant" = base ]]; then checkout=benchmark-base; fi
+              echo "### $variant"
+              echo '```text'
+              for package in min signals; do
+                NO_COLOR=1 pnpm --dir "$checkout" --filter "@control.ts/$package" exec vitest bench --run
+              done
+              echo '```'
+            done
+          } | tee benchmark.md
+          cat benchmark.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-comparison
+          path: benchmark.md

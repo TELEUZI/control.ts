@@ -2,12 +2,10 @@ import { copyFileSync, mkdirSync, readdirSync } from 'fs';
 import { defineConfig } from 'vite';
 
 const components = readdirSync('src/', 'utf-8');
-const componentsEntries = components
-  .filter((component) => component.endsWith('.ts'))
-  .map((component) => `src/${component}`);
-
-// Add DND entry point
-const entries = [...componentsEntries, 'src/dnd/index.ts'];
+const entries = Object.fromEntries(
+  components.filter((file) => file.endsWith('.ts')).map((file) => [file.slice(0, -3), `src/${file}`]),
+);
+entries.dnd = 'src/dnd/index.ts';
 
 export default defineConfig({
   plugins: [

@@ -4,11 +4,8 @@ import { libInjectCss } from 'vite-plugin-lib-inject-css';
 
 const components = readdirSync('src/', { recursive: true, encoding: 'utf-8' });
 const componentsEntries = components
-  .filter((component) => component.endsWith('.ts'))
-  .map((component) => {
-    console.log(component);
-    return `src/${component}`;
-  });
+  .filter((component) => component.endsWith('.ts') && !component.endsWith('.spec.ts') && !component.endsWith('.d.ts'))
+  .map((component) => `src/${component.replaceAll('\\', '/')}`);
 
 export default defineConfig({
   build: {

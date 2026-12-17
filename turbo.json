@@ -6,6 +6,9 @@
       "dependsOn": ["^build"],
       "outputs": ["dist/**", "storybook-static/**"]
     },
+    "type-check": {
+      "dependsOn": ["^build"]
+    },
     "lint": {
       "dependsOn": ["^lint"]
     },
@@ -14,13 +17,20 @@
       "persistent": true
     },
     "test": {
+      "dependsOn": ["^build"],
       "cache": true
     },
     "coverage": {
+      "dependsOn": ["^build"],
       "cache": true
     },
     "test:run": {
+      "dependsOn": ["^build"],
       "cache": true
+    },
+    "bench": {
+      "dependsOn": ["^build"],
+      "cache": false
     }
   }
 }
