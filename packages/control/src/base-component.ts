@@ -35,9 +35,7 @@ export class BaseComponent<
   public append(child: NonNullable<C>): void {
     if (child instanceof BaseComponent) {
       this._node.append(child.node);
-      child.parent?.removeFromChildren(child);
-      this.children.push(child);
-      child.parent = this;
+      this.adoptChild(child, null);
     } else if (child instanceof HTMLElement) {
       this._node.append(child);
     }
@@ -51,7 +49,19 @@ export class BaseComponent<
   }
 
   public replaceWith(child: AnyBaseComponent | HTMLElement | Comment): void {
-    this._node.replaceWith(child instanceof BaseComponent ? child.node : child);
+    const node = child instanceof BaseComponent ? child.node : child;
+    const container = this._node.parentNode;
+    if (!container || node === this._node) return;
+
+    this._node.replaceWith(node);
+    if (child instanceof BaseComponent) {
+      if (this.parent?.node === container) {
+        this.parent.adoptChild(child, this);
+      } else {
+        child.releaseParent();
+      }
+    }
+    this.releaseParent();
   }
 
   public remove(): void {
@@ -60,6 +70,36 @@ export class BaseComponent<
     }
     this._node.remove();
     this.parent = null;
+  }
+
+  public override destroy(): void {
+    try {
+      super.destroy();
+    } finally {
+      if (this.parent?.node !== this._node.parentNode) this.releaseParent();
+    }
+  }
+
+  public override destroyChildren(): void {
+    while (this.children.length > 0) {
+      try {
+        for (const child of this.children) {
+          if (child.parent !== this) continue;
+
+          const container = child.node.parentNode;
+          child.parent = null;
+          try {
+            child.destroy();
+          } catch (error) {
+            if (child.parent === null && child.node.parentNode === container) child.parent = this;
+            throw error;
+          }
+        }
+      } finally {
+        // Compact once per pass so sibling cleanup stays linear.
+        this.children = this.children.filter((child) => child.parent === this);
+      }
+    }
   }
 
   public override removeChild(child: AnyBaseComponent): void {
@@ -99,14 +139,27 @@ export class BaseComponent<
       throw new Error('Child is not a BaseComponent');
     }
     if (reference) {
-      const index = this.children.indexOf(reference);
-      if (index > -1) {
+      if (child !== reference && this.children.includes(reference)) {
         this._node.insertBefore(child.node, reference.node);
-        this.children.splice(index, 0, child);
-        child.parent = this;
+        this.adoptChild(child, reference);
       }
     } else {
       this.append(child as unknown as NonNullable<C>);
     }
+  }
+
+  private adoptChild(child: AnyBaseComponent, reference: AnyBaseComponent | null): void {
+    child.releaseParent();
+    if (reference) {
+      this.children.splice(this.children.indexOf(reference), 0, child);
+    } else {
+      this.children.push(child);
+    }
+    child.parent = this;
+  }
+
+  private releaseParent(): void {
+    this.parent?.removeFromChildren(this);
+    this.parent = null;
   }
 }

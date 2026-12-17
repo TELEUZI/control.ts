@@ -81,14 +81,15 @@ export class BaseComponent<T extends HTMLElement = HTMLElement> extends CoreBase
                 this.children.push(prevValue);
                 prevValue.parent = this;
               }
-              prevValue.replaceWith(node);
+              // Keep previously rendered branches available for reuse and cleanup by this component.
+              (prevValue instanceof BaseComponent ? prevValue.node : prevValue).replaceWith(node);
             } else {
               // if it is first rendering
               empty.replaceWith(node);
             }
             prevValue = value;
           } else if (prevValue !== null) {
-            prevValue.replaceWith(empty);
+            (prevValue instanceof BaseComponent ? prevValue.node : prevValue).replaceWith(empty);
             if (prevValue instanceof BaseComponent) {
               this.removeFromChildren(prevValue);
             }

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { testBaseComponentLifecycle } from '../../../control/src/tests/base-component-lifecycle';
 import { BaseComponent } from '../base-component';
 import { div$ } from '../component-tags';
 
@@ -253,23 +254,4 @@ describe('Subscriptions testing integration', () => {
   });
 });
 
-it('transfers a child without letting the old parent destroy it', () => {
-  const left = div$({});
-  const right = div$({});
-  const child = div$({});
-  const cleanup = vi.fn();
-  child.subscribe(cleanup);
-
-  left.append(child);
-  right.append(child);
-  left.destroy();
-
-  expect(right.node.firstChild).toBe(child.node);
-  expect(right.children).toEqual([child]);
-  expect(left.children).toEqual([]);
-  expect(child.parent).toBe(right);
-  expect(cleanup).not.toHaveBeenCalled();
-
-  right.destroy();
-  expect(cleanup).toHaveBeenCalledTimes(1);
-});
+testBaseComponentLifecycle<BaseComponent>(div$);
