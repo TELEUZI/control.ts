@@ -8,6 +8,7 @@
     "preview": "serve storybook-static",
     "storybook": "pnpm run dev",
     "build-storybook": "storybook build",
+    "type-check": "tsc --noEmit",
     "lint": "eslint ./stories",
     "lint:fix": "eslint --fix ./stories"
   },

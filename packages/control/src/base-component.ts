@@ -35,6 +35,7 @@ export class BaseComponent<
   public append(child: NonNullable<C>): void {
     if (child instanceof BaseComponent) {
       this._node.append(child.node);
+      child.parent?.removeFromChildren(child);
       this.children.push(child);
       child.parent = this;
     } else if (child instanceof HTMLElement) {

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { BaseComponent } from '../base-component';
+import { div$ } from '../component-tags';
 import { $, $$ } from '../signals';
 
 class TestComponent extends BaseComponent {
@@ -386,4 +387,25 @@ describe('Signals integration', () => {
     expect(firstChild._subscriptions.length).toBe(0);
     expect(component._subscriptions.length).toBe(0);
   });
+});
+
+it('transfers a child without letting the old parent destroy it', () => {
+  const left = div$({});
+  const right = div$({});
+  const child = div$({});
+  const cleanup = vi.fn();
+  child.subscribe(cleanup);
+
+  left.append(child);
+  right.append(child);
+  left.destroy();
+
+  expect(right.node.firstChild).toBe(child.node);
+  expect(right.children).toEqual([child]);
+  expect(left.children).toEqual([]);
+  expect(child.parent).toBe(right);
+  expect(cleanup).not.toHaveBeenCalled();
+
+  right.destroy();
+  expect(cleanup).toHaveBeenCalledTimes(1);
 });

@@ -18,7 +18,8 @@
     "coverage": "vitest run --coverage",
     "lint": "eslint ./src",
     "lint:fix": "eslint --fix ./src",
-    "type-check": "tsc --noEmit"
+    "type-check": "tsc --noEmit",
+    "bench": "vitest bench --run --passWithNoTests"
   },
   "devDependencies": {
     "@control.ts/eslint-config": "workspace:*",

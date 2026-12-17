@@ -60,14 +60,8 @@ export class BaseComponent<T extends HTMLElement = HTMLElement> extends CoreBase
     if (child == null) {
       return;
     }
-    if (child instanceof CoreBaseComponent) {
-      // Covers both signals.BaseComponent and any other CoreBaseComponent subclass
-      // (e.g. DraggableComponent, DropZoneComponent from DND)
-      this._node.append(child.node);
-      this.children.push(child);
-      child.parent = this;
-    } else if (child instanceof HTMLElement) {
-      this._node.append(child);
+    if (child instanceof CoreBaseComponent || child instanceof HTMLElement) {
+      super.append(child);
     } else if (isSignal(child)) {
       const empty = document.createComment('comment');
       this._node.append(empty);
