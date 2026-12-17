@@ -66,10 +66,19 @@ export abstract class Control<T extends HTMLElement = HTMLElement> {
   }
 
   public unsubscribeAll(): void {
-    for (const unsubscribe of this.subscriptions) {
-      unsubscribe();
+    let failure: { error: unknown } | undefined;
+    while (this.subscriptions.length > 0) {
+      const subscriptions = this.subscriptions;
+      this.subscriptions = [];
+      for (const unsubscribe of subscriptions) {
+        try {
+          unsubscribe();
+        } catch (error) {
+          failure ??= { error };
+        }
+      }
     }
-    this.subscriptions = [];
+    if (failure) throw failure.error;
   }
 
   public appendTo(parent: HTMLElement): void {
