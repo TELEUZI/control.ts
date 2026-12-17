@@ -1,7 +1,8 @@
 import type { AnyBaseComponent, Props } from '@control.ts/control';
 import { BaseComponent as CoreBaseComponent, type PossibleChild } from '@control.ts/control';
-import type { Signal } from '@preact/signals-core';
+import { type Signal, untracked } from '@preact/signals-core';
 
+import { $$ } from './signals';
 import { getValue$, isSignal } from './utils';
 
 export type SignalProps<T extends HTMLElement = HTMLElement> = {
@@ -17,7 +18,13 @@ export type BaseComponentProps<T extends HTMLElement = HTMLElement> = SignalProp
 export type BaseComponentChild<T extends HTMLElement = HTMLElement> =
   | PossibleChild<T, BaseComponent<T>>
   | PossibleChild<T, AnyBaseComponent>
-  | Signal<BaseComponent<T> | null>;
+  | Signal<BaseComponent<T> | null>
+  | (() => BaseComponent<T> | null);
+
+interface ChildSlot {
+  stop(): void;
+  dispose(): void;
+}
 
 export class BaseComponent<T extends HTMLElement = HTMLElement> extends CoreBaseComponent<
   T,
@@ -25,6 +32,31 @@ export class BaseComponent<T extends HTMLElement = HTMLElement> extends CoreBase
   BaseComponentChild<HTMLElement>
 > {
   private static readonly readonlyProps = new Set(['tag', 'tagName', 'txt', 'style']);
+  // Keep slots created by a subclass during applyProps in the core constructor.
+  declare private childSlots?: Set<ChildSlot>;
+
+  constructor(props: SignalProps<T>, ...children: BaseComponentChild<HTMLElement>[]) {
+    super(props);
+    if (children.length === 0) return;
+    try {
+      this.appendChildren(children);
+    } catch (error) {
+      for (const slot of this.childSlots ?? []) slot.stop();
+      for (const child of this.children) {
+        this.subscribe(() => {
+          if (child.parent === this) child.destroy();
+        });
+      }
+      try {
+        this.unsubscribeAll();
+      } catch (cleanupError) {
+        throw new AggregateError([error, cleanupError], 'Failed to render and clean up children', {
+          cause: cleanupError,
+        });
+      }
+      throw error;
+    }
+  }
 
   protected override applyProps(props: SignalProps<T>): void {
     if (props.txt) {
@@ -33,7 +65,7 @@ export class BaseComponent<T extends HTMLElement = HTMLElement> extends CoreBase
     if (props.style) {
       if (isSignal(props.style)) {
         // Reactive style — apply initial value then subscribe
-        const initial = props.style.value;
+        const initial = props.style.peek();
         if (initial) this.applyStyle(initial);
         this.subscriptions.push(
           props.style.subscribe((newStyle) => {
@@ -49,7 +81,7 @@ export class BaseComponent<T extends HTMLElement = HTMLElement> extends CoreBase
       if (BaseComponent.readonlyProps.has(key)) {
         continue;
       }
-      node[key] = getValue$(value);
+      node[key] = untracked(() => getValue$(value));
       if (isSignal(value)) {
         this.subscriptions.push(value.subscribe((newValue) => (node[key] = newValue)));
       }
@@ -62,45 +94,78 @@ export class BaseComponent<T extends HTMLElement = HTMLElement> extends CoreBase
     }
     if (child instanceof CoreBaseComponent || child instanceof HTMLElement) {
       super.append(child);
+    } else if (typeof child === 'function') {
+      this.appendSignalChild($$(child), false);
     } else if (isSignal(child)) {
-      const empty = document.createComment('comment');
-      this._node.append(empty);
-      let prevValue: PossibleChild<HTMLElement, BaseComponent> = null;
-      this.subscriptions.push(
-        child.subscribe((value) => {
-          if (value !== null) {
-            const isComponent = value instanceof BaseComponent;
-            if (isComponent) {
-              // push to unsubscribe from children subs on destroy if needed
-              this.children.push(value);
-              value.parent = this;
-            }
-            const node = isComponent ? value.node : value;
-            if (prevValue !== null) {
-              if (prevValue instanceof BaseComponent) {
-                this.children.push(prevValue);
-                prevValue.parent = this;
-              }
-              // Keep previously rendered branches available for reuse and cleanup by this component.
-              (prevValue instanceof BaseComponent ? prevValue.node : prevValue).replaceWith(node);
-            } else {
-              // if it is first rendering
-              empty.replaceWith(node);
-            }
-            prevValue = value;
-          } else if (prevValue !== null) {
-            (prevValue instanceof BaseComponent ? prevValue.node : prevValue).replaceWith(empty);
-            if (prevValue instanceof BaseComponent) {
-              this.removeFromChildren(prevValue);
-            }
-            prevValue = null;
-          }
-        }),
-      );
+      this.appendSignalChild(child, true);
     }
   }
 
-  public override appendChildren(children: NonNullable<BaseComponentChild<HTMLElement>>[]): void {
-    children.forEach((child) => this.append(child));
+  public override destroyChildren(): void {
+    do {
+      for (const slot of this.childSlots ?? []) slot.stop();
+      for (const slot of this.childSlots ?? []) slot.dispose();
+      super.destroyChildren();
+    } while (this.childSlots?.size);
+  }
+
+  private appendSignalChild(signal: Signal<BaseComponent | null>, reuse: boolean): void {
+    const anchor = document.createComment('');
+    this._node.append(anchor);
+    const slots = (this.childSlots ??= new Set());
+    const hidden = new Set<BaseComponent>();
+    let active: BaseComponent | null = null;
+    let untrackActive: (() => void) | undefined;
+    let unsubscribe: (() => void) | undefined;
+    let stopped = false;
+    const slot: ChildSlot = {
+      stop() {
+        stopped = true;
+        const stop = unsubscribe;
+        unsubscribe = undefined;
+        stop?.();
+      },
+      dispose: () => {
+        slot.stop();
+        untrackActive?.();
+        active = null;
+        anchor.remove();
+        for (const branch of hidden) branch.destroy();
+        slots.delete(slot);
+        const index = this.subscriptions.indexOf(slot.dispose);
+        if (index !== -1) this.subscriptions.splice(index, 1);
+      },
+    };
+    slots.add(slot);
+    this.subscribe(slot.dispose);
+
+    try {
+      unsubscribe = signal.subscribe((next) => {
+        if (stopped || next === active) return;
+        const previous = active;
+        previous?.remove();
+        const retained = reuse && !stopped ? previous : null;
+        if (retained) {
+          hidden.add(retained);
+          this.trackChildRelease(retained, () => hidden.delete(retained));
+        }
+        try {
+          if (next && !stopped) {
+            this.insertChildBeforeNode(next, anchor.nextSibling);
+            active = next;
+            untrackActive = this.trackChildRelease(next, () => {
+              active = null;
+              untrackActive = undefined;
+            });
+          }
+        } finally {
+          if (!retained) previous?.destroy();
+        }
+      });
+      if (stopped) slot.stop();
+    } catch (error) {
+      slot.dispose();
+      throw error;
+    }
   }
 }
