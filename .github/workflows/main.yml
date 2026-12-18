@@ -22,3 +22,5 @@ jobs:
       - run: pnpm run build
       - run: pnpm run test:run
       - run: pnpm run check:pack
+      - run: pnpm --filter @control.ts/tags-scraper run check
+      - run: pnpm run check:size

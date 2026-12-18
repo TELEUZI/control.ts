@@ -1,16 +1,24 @@
-import type { AnyBaseComponent, Props } from '@control.ts/control';
-import { BaseComponent as CoreBaseComponent, type PossibleChild } from '@control.ts/control';
-import { type Signal, untracked } from '@preact/signals-core';
+import {
+  type AnyBaseComponent,
+  applyDomProp,
+  applyStyle,
+  applyText,
+  BaseComponent as CoreBaseComponent,
+  isIgnoredDomProp,
+  type PossibleChild,
+  type Props,
+  type StyleProps,
+} from '@control.ts/control';
+import type { ReadonlySignal } from '@preact/signals-core';
 
 import { $$ } from './signals';
-import { getValue$, isSignal } from './utils';
+import { isSignal } from './utils';
 
 export type SignalProps<T extends HTMLElement = HTMLElement> = {
-  [K in keyof Props<T>]: Signal<Props<T>[K]> | Props<T>[K];
+  [K in keyof Props<T>]: ReadonlySignal<Props<T>[K]> | Props<T>[K];
 } & {
   tag?: keyof HTMLElementTagNameMap;
-  // Allow plain style OR a reactive signal that resolves to Partial<CSSStyleDeclaration>
-  style?: Partial<CSSStyleDeclaration> | Signal<Partial<CSSStyleDeclaration> | undefined>;
+  style?: StyleProps | ReadonlySignal<StyleProps | undefined>;
 };
 
 export type BaseComponentProps<T extends HTMLElement = HTMLElement> = SignalProps<T>;
@@ -18,7 +26,7 @@ export type BaseComponentProps<T extends HTMLElement = HTMLElement> = SignalProp
 export type BaseComponentChild<T extends HTMLElement = HTMLElement> =
   | PossibleChild<T, BaseComponent<T>>
   | PossibleChild<T, AnyBaseComponent>
-  | Signal<BaseComponent<T> | null>
+  | ReadonlySignal<BaseComponent<T> | null>
   | (() => BaseComponent<T> | null);
 
 interface ChildSlot {
@@ -31,7 +39,6 @@ export class BaseComponent<T extends HTMLElement = HTMLElement> extends CoreBase
   SignalProps<T>,
   BaseComponentChild<HTMLElement>
 > {
-  private static readonly readonlyProps = new Set(['tag', 'tagName', 'txt', 'style']);
   // Keep slots created by a subclass during applyProps in the core constructor.
   declare private childSlots?: Set<ChildSlot>;
 
@@ -59,31 +66,38 @@ export class BaseComponent<T extends HTMLElement = HTMLElement> extends CoreBase
   }
 
   protected override applyProps(props: SignalProps<T>): void {
-    if (props.txt) {
-      (props as unknown as Record<string, unknown>).textContent = props.txt;
+    const hasTxt = Object.prototype.hasOwnProperty.call(props, 'txt') && props.txt !== undefined;
+    if (hasTxt) {
+      if (isSignal(props.txt)) {
+        this.subscriptions.push(props.txt.subscribe((newValue) => applyText(this._node, newValue)));
+      } else {
+        applyText(this._node, props.txt);
+      }
     }
-    if (props.style) {
+    if (props.style !== undefined) {
       if (isSignal(props.style)) {
-        // Reactive style — apply initial value then subscribe
-        const initial = props.style.peek();
-        if (initial) this.applyStyle(initial);
+        let previousStyle: StyleProps | undefined;
         this.subscriptions.push(
           props.style.subscribe((newStyle) => {
-            if (newStyle) this.applyStyle(newStyle);
+            applyStyle(this._node, newStyle, previousStyle);
+            previousStyle = newStyle ? { ...newStyle } : undefined;
           }),
         );
-      } else {
-        this.applyStyle(props.style);
+      } else if (props.style && typeof props.style === 'object') {
+        applyStyle(this._node, props.style);
       }
     }
-    const node = this._node as Record<string, unknown>;
     for (const [key, value] of Object.entries(props)) {
-      if (BaseComponent.readonlyProps.has(key)) {
+      if (isIgnoredDomProp(key)) {
         continue;
       }
-      node[key] = untracked(() => getValue$(value));
+      if (key === 'textContent' && hasTxt) {
+        continue;
+      }
       if (isSignal(value)) {
-        this.subscriptions.push(value.subscribe((newValue) => (node[key] = newValue)));
+        this.subscriptions.push(value.subscribe((newValue) => applyDomProp(this._node, key, newValue)));
+      } else {
+        applyDomProp(this._node, key, value);
       }
     }
   }
@@ -109,7 +123,7 @@ export class BaseComponent<T extends HTMLElement = HTMLElement> extends CoreBase
     } while (this.childSlots?.size);
   }
 
-  private appendSignalChild(signal: Signal<BaseComponent | null>, reuse: boolean): void {
+  private appendSignalChild(signal: ReadonlySignal<BaseComponent | null>, reuse: boolean): void {
     const anchor = document.createComment('');
     this._node.append(anchor);
     const slots = (this.childSlots ??= new Set());

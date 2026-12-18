@@ -16,7 +16,8 @@
     "release": "pnpm run build && changeset publish",
     "bench": "turbo bench --concurrency=1",
     "type-check": "turbo type-check",
-    "check:pack": "node scripts/check-package-exports.mjs"
+    "check:pack": "node scripts/check-package-exports.mjs",
+    "check:size": "node scripts/check-bundle-size.mjs"
   },
   "devDependencies": {
     "@changesets/cli": "^2.31.0",

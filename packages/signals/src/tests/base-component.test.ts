@@ -1,8 +1,10 @@
+import type { StyleProps } from '@control.ts/control';
 import { describe, expect, it, vi } from 'vitest';
 
 import { testBaseComponentLifecycle } from '../../../control/src/tests/base-component-lifecycle';
+import { testDomPropsSuite } from '../../../control/src/tests/dom-props-suite';
 import { BaseComponent } from '../base-component';
-import { div$ } from '../component-tags';
+import { button$, div$, input$ } from '../component-tags';
 import { $, $$ } from '../signals';
 
 class TestComponent extends BaseComponent {
@@ -388,6 +390,92 @@ describe('Signals integration', () => {
     expect(firstChild._subscriptions.length).toBe(0);
     expect(component._subscriptions.length).toBe(0);
   });
+
+  it('adds, updates, and removes CSS properties and custom properties when style is a signal', () => {
+    const style = $<StyleProps | undefined>({
+      color: 'red',
+      fontSize: '14px',
+      '--accent': 'blue',
+    });
+    const component = div$({ style });
+
+    expect(component.node.style.color).toBe('red');
+    expect(component.node.style.fontSize).toBe('14px');
+    expect(component.node.style.getPropertyValue('--accent')).toBe('blue');
+
+    style.value = {
+      color: 'green',
+      '--secondary': 'yellow',
+    };
+
+    expect(component.node.style.color).toBe('green');
+    expect(component.node.style.fontSize).toBe('');
+    expect(component.node.style.getPropertyValue('--accent')).toBe('');
+    expect(component.node.style.getPropertyValue('--secondary')).toBe('yellow');
+
+    style.value = undefined;
+
+    expect(component.node.style.color).toBe('');
+    expect(component.node.style.getPropertyValue('--secondary')).toBe('');
+  });
+
+  it('updates and removes aria-* and data-* attributes via signals', () => {
+    const expanded = $<boolean | null>(false);
+    const count = $<number | undefined>(3);
+    const component = div$({
+      'aria-expanded': expanded,
+      'data-count': count,
+    });
+
+    expect(component.node.getAttribute('aria-expanded')).toBe('false');
+    expect(component.node.getAttribute('data-count')).toBe('3');
+
+    expanded.value = true;
+    count.value = 10;
+    expect(component.node.getAttribute('aria-expanded')).toBe('true');
+    expect(component.node.getAttribute('data-count')).toBe('10');
+
+    expanded.value = null;
+    count.value = undefined;
+    expect(component.node.hasAttribute('aria-expanded')).toBe(false);
+    expect(component.node.hasAttribute('data-count')).toBe(false);
+  });
+
+  it('updates reactive txt to empty string and accepts frozen props with signals', () => {
+    const txt = $('initial');
+    const props = Object.freeze({
+      txt,
+      textContent: $('ignored'),
+    });
+    const component = div$(props);
+
+    expect(component.node.textContent).toBe('initial');
+
+    txt.value = '';
+    expect(component.node.textContent).toBe('');
+    expect(props.txt).toBe(txt);
+  });
+
+  it('toggles reactive checked and disabled boolean properties', () => {
+    const checked = $(false);
+    const disabled = $(true);
+    const checkbox = input$({ type: 'checkbox', checked });
+    const button = button$({ disabled });
+
+    expect(checkbox.node.checked).toBe(false);
+    expect(button.node.disabled).toBe(true);
+
+    checked.value = true;
+    disabled.value = false;
+    expect(checkbox.node.checked).toBe(true);
+    expect(button.node.disabled).toBe(false);
+
+    checked.value = false;
+    disabled.value = true;
+    expect(checkbox.node.checked).toBe(false);
+    expect(button.node.disabled).toBe(true);
+  });
 });
 
 testBaseComponentLifecycle<BaseComponent>(div$);
+testDomPropsSuite('signals', { div: div$, input: input$, button: button$ });
