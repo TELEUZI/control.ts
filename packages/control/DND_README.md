@@ -165,7 +165,7 @@ Create a new draggable component.
 - `dragClass?: string` - Class applied during drag (default: none)
 - `ghostClass?: string` - Class for drag preview (default: 'dragging-ghost')
 - `onDragStart?: (component) => void` - Called when drag starts
-- `onDragEnd?: (component, success) => void` - Called when drag ends
+- `onDragEnd?: (component, success) => void` - Reports whether releasing the mouse completed an accepted drop. An accepted drop at the current position also reports success.
 - `disabled?: boolean` - Disable dragging (default: false)
 
 **Methods:**
@@ -183,7 +183,7 @@ Create a new drop zone component.
 **Options:**
 
 - `accepts?: (draggable) => boolean` - Validation function for drops
-- `onDrop?: (draggable, dropZone, index) => void` - Called when item is dropped
+- `onDrop?: (draggable, dropZone, index) => void` - Called after the drop with the item's zero-based position in the resulting list
 - `onDragOver?: (draggable) => void` - Called when dragging over
 - `onDragLeave?: () => void` - Called when leaving drop zone
 - `dropIndicatorClass?: string` - Custom class for drop indicator
@@ -192,9 +192,9 @@ Create a new drop zone component.
 **Methods:**
 
 - `canAccept(draggable): boolean` - Check if a draggable can be dropped
-- `showDropIndicator(index: number)` - Show drop indicator at index
+- `showDropIndicator(index: number)` - Show the indicator before the child at this index in the current list, or at the end
 - `hideDropIndicator()` - Hide drop indicator
-- `handleDrop(draggable, index)` - Handle a drop operation
+- `handleDrop(draggable, index)` - Insert at a boundary in the current list, which still includes the draggable if it is in this zone
 - `getOrientation()` - Get the orientation
 - `destroy()` - Clean up and unregister
 
@@ -240,7 +240,8 @@ const currentDrag = manager.getCurrentDrag();
 - `unregisterDropZone(zone)` - Unregister a drop zone
 - `startDrag(data)` - Start a drag operation
 - `updateDrag(x, y)` - Update drag position
-- `endDrag()` - End current drag
+- `endDrag(position?)` - Finish the drag and return whether the drop was accepted. Pass `{ mouseX, mouseY }` to resolve the target at release. Without coordinates, use the last active zone.
+- `cancelDrag(draggable)` - Cancel this draggable's active session and clear its ghost and indicator without dropping
 - `getCurrentDrag()` - Get current drag data
 
 ## CSS Classes

@@ -87,7 +87,7 @@ export class DraggableComponent<T extends HTMLElement = HTMLElement> extends Bas
   }
 
   private onMouseDown = (e: MouseEvent): void => {
-    if (this.dragOptions.disabled) return;
+    if (this.dragOptions.disabled || this.isDragging) return;
 
     // Only handle left mouse button
     if (e.button !== 0) return;
@@ -124,22 +124,32 @@ export class DraggableComponent<T extends HTMLElement = HTMLElement> extends Bas
       this.node.classList.add(this.dragOptions.dragClass);
     }
 
-    // Notify callback
-    this.dragOptions.onDragStart?.(this);
+    const manager = DragDropManager.getInstance();
+    try {
+      this.dragOptions.onDragStart?.(this);
+      if (!this.isDragging) return;
 
-    // Start drag in manager
-    if (this.parent) {
-      DragDropManager.getInstance().startDrag({
-        draggable: this,
-        dropZone: null,
-        originalParent: this.parent,
-        mouseX: e.clientX,
-        mouseY: e.clientY,
-      });
+      if (this.parent) {
+        manager.startDrag(
+          {
+            draggable: this,
+            dropZone: null,
+            originalParent: this.parent,
+            mouseX: e.clientX,
+            mouseY: e.clientY,
+          },
+          () => this.clearDragPresentation(),
+        );
+      }
+
+      if (!this.isDragging) return;
+      document.addEventListener('mousemove', this.onMouseMove);
+      document.addEventListener('mouseup', this.onMouseUp);
+    } catch (error) {
+      this.clearDragPresentation();
+      manager.cancelDrag(this);
+      throw error;
     }
-
-    document.addEventListener('mousemove', this.onMouseMove);
-    document.addEventListener('mouseup', this.onMouseUp);
   };
 
   private onMouseMove = (e: MouseEvent): void => {
@@ -152,7 +162,8 @@ export class DraggableComponent<T extends HTMLElement = HTMLElement> extends Bas
       this.dragGhost.style.top = `${e.clientY - this.grabOffsetY}px`;
     }
 
-    DragDropManager.getInstance().updateDrag(e.clientX, e.clientY);
+    const manager = DragDropManager.getInstance();
+    if (manager.getCurrentDrag()?.draggable === this) manager.updateDrag(e.clientX, e.clientY);
   };
 
   private onMouseUp = (e: MouseEvent): void => {
@@ -160,6 +171,15 @@ export class DraggableComponent<T extends HTMLElement = HTMLElement> extends Bas
 
     e.preventDefault();
 
+    this.clearDragPresentation();
+    const manager = DragDropManager.getInstance();
+    const success =
+      manager.getCurrentDrag()?.draggable === this && manager.endDrag({ mouseX: e.clientX, mouseY: e.clientY });
+    this.dragOptions.onDragEnd?.(this, success);
+  };
+
+  private clearDragPresentation(): void {
+    if (!this.isDragging) return;
     this.isDragging = false;
 
     if (this.handleElement) {
@@ -175,19 +195,9 @@ export class DraggableComponent<T extends HTMLElement = HTMLElement> extends Bas
       this.node.classList.remove(this.dragOptions.dragClass);
     }
 
-    // Get current drag data to check if drop was successful
-    const dragData = DragDropManager.getInstance().getCurrentDrag();
-    const success = dragData !== null;
-
-    // End drag in manager
-    DragDropManager.getInstance().endDrag();
-
-    // Notify callback
-    this.dragOptions.onDragEnd?.(this, success);
-
     document.removeEventListener('mousemove', this.onMouseMove);
     document.removeEventListener('mouseup', this.onMouseUp);
-  };
+  }
 
   public setDraggable(enabled: boolean): void {
     this.dragOptions.disabled = !enabled;
@@ -207,9 +217,11 @@ export class DraggableComponent<T extends HTMLElement = HTMLElement> extends Bas
 
   public override destroy(): void {
     this.node.removeEventListener('mousedown', this.onMouseDownDelegate);
-    document.removeEventListener('mousemove', this.onMouseMove);
-    document.removeEventListener('mouseup', this.onMouseUp);
-    this.dragGhost?.remove();
-    super.destroy();
+    this.clearDragPresentation();
+    try {
+      DragDropManager.getInstance().cancelDrag(this);
+    } finally {
+      super.destroy();
+    }
   }
 }

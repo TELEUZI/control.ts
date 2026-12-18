@@ -88,17 +88,20 @@ export class DropZoneComponent<T extends HTMLElement = HTMLElement> extends Base
   }
 
   public handleDrop(draggable: AnyBaseComponent, index: number): void {
-    // Adjust index if dragging within same parent
-    let adjustedIndex = index;
-    if (draggable.parent === this) {
-      const currentIndex = this.children.indexOf(draggable);
-      if (currentIndex !== -1 && currentIndex < index) {
-        adjustedIndex--;
+    const currentIndex = draggable.parent === this ? this.children.indexOf(draggable) : -1;
+    const adjustedIndex = currentIndex >= 0 && currentIndex < index ? index - 1 : index;
+    if (currentIndex !== adjustedIndex) {
+      const { ownerDocument } = draggable.node;
+      const focused = ownerDocument.activeElement;
+      draggable.moveTo(this, adjustedIndex);
+      if (
+        focused instanceof HTMLElement &&
+        focused !== ownerDocument.activeElement &&
+        draggable.node.contains(focused)
+      ) {
+        focused.focus({ preventScroll: true });
       }
     }
-
-    // Move the component
-    draggable.moveTo(this, adjustedIndex);
 
     // Notify callback
     this.dropOptions.onDrop?.(draggable, this, adjustedIndex);
@@ -109,8 +112,11 @@ export class DropZoneComponent<T extends HTMLElement = HTMLElement> extends Base
   }
 
   public override destroy(): void {
-    DragDropManager.getInstance().unregisterDropZone(this);
-    this.dropIndicator?.remove();
-    super.destroy();
+    try {
+      DragDropManager.getInstance().unregisterDropZone(this);
+    } finally {
+      this.dropIndicator?.remove();
+      super.destroy();
+    }
   }
 }
