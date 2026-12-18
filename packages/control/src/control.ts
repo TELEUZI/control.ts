@@ -18,6 +18,15 @@ export type Props<T extends HTMLElement = HTMLElement> = Partial<
 };
 
 export abstract class Control<T extends HTMLElement = HTMLElement> {
+  /** @internal Look up an existing wrapper during a mount transfer. */
+  public static findByNode(root: Control, node: HTMLElement): Control | undefined {
+    let control: Control | undefined = root;
+    while (control && control.node !== node) {
+      control = control.children.find((child) => child.node.contains(node));
+    }
+    return control;
+  }
+
   protected abstract _node: T;
 
   protected abstract children: Control[];
