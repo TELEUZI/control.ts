@@ -53,6 +53,20 @@ const app = document.getElementById('app');
 mount(app!, menu);
 ```
 
+### Managed trees
+
+- `moveTo(parent, index?)` transfers a component and keeps its subscriptions. The index is the zero-based position in
+  the destination's managed children after excluding the component being moved. Omit the index or pass one at or
+  beyond the end to append. Negative, fractional, and non-finite indices throw `RangeError` before moving the node.
+- `remove()` detaches the component and `parent.removeChild(child)` detaches a child owned by that parent. Both preserve
+  subscriptions. If the child's node is already under another DOM parent, `removeChild` clears the old ownership and
+  leaves the node where it is.
+- `replaceWith(child)` transfers ownership of a managed replacement and detaches the old component. Use `destroy()`
+  to remove a component and release its subscriptions and managed descendants.
+
+Plain DOM nodes can appear among managed children. Indices count managed components only. Direct edits through
+`.node` bypass ownership tracking. Use the component methods to keep the managed tree in sync with the DOM.
+
 ### Mounting and replacing a root
 
 `mount(container, app)` uses the container for a single root and replaces its contents. When you pass a

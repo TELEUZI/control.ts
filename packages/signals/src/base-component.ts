@@ -152,11 +152,13 @@ export class BaseComponent<T extends HTMLElement = HTMLElement> extends CoreBase
         try {
           if (next && !stopped) {
             this.insertChildBeforeNode(next, anchor.nextSibling);
-            active = next;
-            untrackActive = this.trackChildRelease(next, () => {
-              active = null;
-              untrackActive = undefined;
-            });
+            if (next.parent === this && next.node.parentNode === this._node) {
+              active = next;
+              untrackActive = this.trackChildRelease(next, () => {
+                active = null;
+                untrackActive = undefined;
+              });
+            }
           }
         } finally {
           if (!retained) previous?.destroy();
