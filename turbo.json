@@ -7,7 +7,7 @@
       "outputs": ["dist/**", "storybook-static/**"]
     },
     "type-check": {
-      "dependsOn": ["^build"]
+      "dependsOn": ["build"]
     },
     "lint": {
       "dependsOn": ["^lint"]

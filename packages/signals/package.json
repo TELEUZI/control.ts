@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "author": "Yauheni Tsurankou <ikk.pott@gmail.com> (https://github.com/TELEUZI/TELEUZI)",
   "repository": {
-    "directory": "packages/min",
+    "directory": "packages/signals",
     "type": "git",
     "url": "https://github.com/TELEUZI/control.ts.git"
   },
@@ -15,9 +15,9 @@
     "test": "vitest",
     "test:run": "vitest run",
     "coverage": "vitest run --coverage",
-    "lint": "eslint ./src",
-    "lint:fix": "eslint --fix ./src",
-    "type-check": "tsc --noEmit",
+    "lint": "eslint ./src ./type-tests",
+    "lint:fix": "eslint --fix ./src ./type-tests",
+    "type-check": "tsc --noEmit && tsc -p type-tests/tsconfig.json",
     "update-html-tags": "pnpm run --filter=@control.ts/tags-scraper start && pnpm run lint:fix",
     "bench": "vitest bench --run"
   },
@@ -81,6 +81,7 @@
   "main": "./dist/index.js",
   "module": "./dist/index.mjs",
   "types": "./dist/index.d.ts",
+  "sideEffects": false,
   "license": "MIT",
   "files": [
     "dist/**"

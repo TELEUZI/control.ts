@@ -15,9 +15,9 @@
     "test": "vitest",
     "test:run": "vitest run",
     "coverage": "vitest run --coverage",
-    "lint": "eslint ./src",
-    "lint:fix": "eslint --fix ./src",
-    "type-check": "tsc --noEmit",
+    "lint": "eslint ./src ./type-tests",
+    "lint:fix": "eslint --fix ./src ./type-tests",
+    "type-check": "tsc --noEmit && tsc -p type-tests/tsconfig.json",
     "update-html-tags": "pnpm run --filter=@control.ts/tags-scraper start && pnpm run lint:fix",
     "bench": "vitest bench --run"
   },
@@ -80,6 +80,9 @@
   "main": "./dist/index.js",
   "module": "./dist/index.mjs",
   "types": "./dist/index.d.ts",
+  "sideEffects": [
+    "./dist/dnd/dnd.css"
+  ],
   "license": "MIT",
   "files": [
     "dist/**"

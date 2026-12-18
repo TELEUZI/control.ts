@@ -3,6 +3,9 @@
   "private": true,
   "scripts": {
     "start": "ts-node ./src/index.ts",
+    "generate": "ts-node ./src/index.ts",
+    "check": "ts-node ./src/index.ts --check",
+    "scrape": "ts-node ./src/index.ts --fetch",
     "clean": "rm -rf .turbo && rm -rf node_modules && rm -rf dist",
     "lint": "eslint ./src",
     "lint:fix": "eslint --fix ./src",

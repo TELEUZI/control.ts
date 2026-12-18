@@ -1,13 +1,19 @@
 import type { Control, Props } from './control';
+import { applyDomProps } from './dom-props';
 
 export type TagName = keyof HTMLElementTagNameMap;
 export type ElementFnProps<T extends HTMLElement = HTMLElement> = Omit<Props<T>, 'tag'>;
 
-export function createElement<T extends TagName>(tag: T, props: ElementFnProps, children: HTMLElement[]) {
+export function createElement<T extends TagName>(
+  tag: T,
+  props: ElementFnProps<HTMLElementTagNameMap[T]>,
+  children: HTMLElement[],
+) {
   const node = document.createElement(tag);
-  props.textContent = props.txt;
-  Object.assign(node, props);
-  node.append(...children);
+  applyDomProps(node, props as Record<string, unknown>);
+  if (children.length > 0) {
+    node.append(...children);
+  }
   return node;
 }
 
@@ -16,10 +22,10 @@ export function createElementFactory<T extends TagName>(tag: T) {
     createElement(tag, props, children);
 }
 
-export function createElementFactoryWithCustomProps<T extends TagName, P extends Partial<ElementFnProps>>(
-  tag: T,
-  props: P,
-) {
+export function createElementFactoryWithCustomProps<
+  T extends TagName,
+  P extends ElementFnProps<HTMLElementTagNameMap[T]>,
+>(tag: T, props: P) {
   return (customProps: Partial<P>, ...children: HTMLElement[]) =>
     createElement<T>(tag, { ...props, ...customProps }, children);
 }
@@ -30,10 +36,7 @@ export interface ElementFactory<
   CompClass extends Control<HTMLElement>,
   Tag extends TagName,
 > {
-  <T extends HTMLElement = HTMLElementTagNameMap[Tag]>(
-    props: Props & { tag?: Tag },
-    ...children: Child[]
-  ): CompClass & { node: T };
+  (props: Props & { tag?: Tag }, ...children: Child[]): CompClass & { node: HTMLElementTagNameMap[Tag] };
 }
 
 export type ComponentConstructor<
@@ -50,14 +53,14 @@ export function createElementFactoryFabric<
   BaseComponentClass extends Control<HTMLElement>,
 >(Constructor: ComponentConstructor<BaseComponentProps, BaseComponentChild, BaseComponentClass>) {
   return <Tag extends TagName>(tag: Tag) => {
-    return <T extends HTMLElement = HTMLElementTagNameMap[Tag]>(
+    return (
       props: Omit<BaseComponentProps, 'tag'> & { tag?: Tag },
       ...children: BaseComponentChild[]
-    ): BaseComponentClass & { node: T } => {
+    ): BaseComponentClass & { node: HTMLElementTagNameMap[Tag] } => {
       return new Constructor(
-        { tag, ...props } as unknown as BaseComponentProps,
+        { ...props, tag } as unknown as BaseComponentProps,
         ...children,
-      ) as unknown as BaseComponentClass & { node: T };
+      ) as unknown as BaseComponentClass & { node: HTMLElementTagNameMap[Tag] };
     };
   };
 }

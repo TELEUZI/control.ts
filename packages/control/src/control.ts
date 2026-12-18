@@ -1,3 +1,7 @@
+import { applyStyle as applyNodeStyle, type AriaAndDataAttributes, type StyleProps } from './dom-props';
+
+export type { AriaAndDataAttributes, AttributeValue, StyleProps } from './dom-props';
+
 export type Unsubscribe = () => void;
 
 export type PossibleChild<C extends HTMLElement, Component> = C | Component | null;
@@ -11,11 +15,12 @@ export type ComponentChild<T extends HTMLElement = HTMLElement, Component extend
 
 export type Props<T extends HTMLElement = HTMLElement> = Partial<
   Omit<T, 'style' | 'classList' | 'children' | 'tagName'>
-> & {
-  txt?: string;
-  tag?: keyof HTMLElementTagNameMap;
-  style?: Partial<CSSStyleDeclaration>;
-};
+> &
+  AriaAndDataAttributes & {
+    txt?: string;
+    tag?: keyof HTMLElementTagNameMap;
+    style?: StyleProps;
+  };
 
 export abstract class Control<T extends HTMLElement = HTMLElement> {
   /** @internal Look up an existing wrapper during a mount transfer. */
@@ -114,10 +119,8 @@ export abstract class Control<T extends HTMLElement = HTMLElement> {
     this._node.removeAttribute(name);
   }
 
-  protected applyStyle<K extends Partial<CSSStyleDeclaration>>(style: K): void {
-    for (const key in style) {
-      this._node.style[key] = style[key] || '';
-    }
+  protected applyStyle<K extends StyleProps>(style: K): void {
+    applyNodeStyle(this._node, style);
   }
 
   public removeChild(child: Control): void {

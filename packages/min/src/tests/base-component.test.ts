@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { testBaseComponentLifecycle } from '../../../control/src/tests/base-component-lifecycle';
+import { testDomPropsSuite } from '../../../control/src/tests/dom-props-suite';
 import { BaseComponent } from '../base-component';
-import { div$ } from '../component-tags';
+import { button$, div$, input$ } from '../component-tags';
 
 class TestComponent extends BaseComponent {
   public get _children() {
@@ -255,3 +256,4 @@ describe('Subscriptions testing integration', () => {
 });
 
 testBaseComponentLifecycle<BaseComponent>(div$);
+testDomPropsSuite('min', { div: div$, input: input$, button: button$ });

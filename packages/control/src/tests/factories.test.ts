@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
-import { createElementFactory } from '../factories';
+import { BaseComponent } from '../base-component';
+import type { Props } from '../control';
+import { button, div, input } from '../element-tags';
+import { createElementFactory, createElementFactoryFabric } from '../factories';
+import { testDomPropsSuite } from './dom-props-suite';
+
+it('preserves the factory tag when props specify undefined', () => {
+  const factory = createElementFactoryFabric(BaseComponent)('input');
+  expect(factory({ tag: undefined }).node).toBeInstanceOf(HTMLInputElement);
+});
 
 describe('createElementFactory', () => {
   // should return a function that creates an HTMLElement with given tag and props
@@ -40,4 +49,11 @@ describe('createElementFactory', () => {
     expect(element.children[0]).toBe(child1);
     expect(element.children[1]).toBe(child2);
   });
+});
+
+testDomPropsSuite('control element factories', { div, input, button });
+testDomPropsSuite('control BaseComponent', {
+  div: (props, ...children) => new BaseComponent({ ...props, tag: 'div' }, ...children),
+  input: (props) => new BaseComponent<HTMLInputElement, Props<HTMLInputElement>>({ ...props, tag: 'input' }),
+  button: (props) => new BaseComponent<HTMLButtonElement, Props<HTMLButtonElement>>({ ...props, tag: 'button' }),
 });

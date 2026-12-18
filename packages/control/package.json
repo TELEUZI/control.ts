@@ -42,6 +42,11 @@
       "require": "./dist/control.js",
       "import": "./dist/control.mjs"
     },
+    "./dom-props": {
+      "types": "./dist/dom-props.d.ts",
+      "require": "./dist/dom-props.js",
+      "import": "./dist/dom-props.mjs"
+    },
     "./factories": {
       "types": "./dist/factories.d.ts",
       "require": "./dist/factories.js",
@@ -67,6 +72,9 @@
   "main": "./dist/index.js",
   "module": "./dist/index.mjs",
   "types": "./dist/index.d.ts",
+  "sideEffects": [
+    "./dist/dnd/dnd.css"
+  ],
   "license": "MIT",
   "files": [
     "dist/**"

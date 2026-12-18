@@ -1,4 +1,5 @@
 import { Control, type PossibleChild, type Props } from './control';
+import { applyDomProps } from './dom-props';
 import { isNotNullable } from './utils';
 
 export type AnyBaseComponent = BaseComponent<HTMLElement, Record<string, unknown>, unknown>;
@@ -24,13 +25,7 @@ export class BaseComponent<
   }
 
   protected applyProps(p: P): void {
-    if (p.txt && typeof p.txt === 'string') {
-      this._node.textContent = p.txt;
-    }
-    Object.assign(this._node, p);
-    if (p.style && typeof p.style === 'object') {
-      this.applyStyle(p.style as Partial<CSSStyleDeclaration>);
-    }
+    applyDomProps(this._node, p);
   }
 
   public append(child: NonNullable<C>): void {

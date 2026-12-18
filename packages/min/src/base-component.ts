@@ -1,14 +1,7 @@
+import type { PossibleChild, Props } from '@control.ts/control';
 import { BaseComponent as CoreBaseComponent } from '@control.ts/control';
 
-export type Props<T extends HTMLElement = HTMLElement> = Partial<
-  Omit<T, 'style' | 'classList' | 'children' | 'tagName'>
-> & {
-  txt?: string;
-  tag?: keyof HTMLElementTagNameMap;
-  style?: Partial<CSSStyleDeclaration>;
-};
-
-export type PossibleChild<C extends HTMLElement, Component> = C | Component | null;
+export type { PossibleChild, Props } from '@control.ts/control';
 
 export type ComponentChild<
   T extends HTMLElement = HTMLElement,
