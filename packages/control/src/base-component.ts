@@ -35,8 +35,7 @@ export class BaseComponent<
 
   public append(child: NonNullable<C>): void {
     if (child instanceof BaseComponent) {
-      this._node.append(child.node);
-      this.adoptChild(child, null);
+      this.insertManagedChild(child, null);
     } else if (child instanceof HTMLElement) {
       this._node.append(child);
     }
@@ -66,20 +65,19 @@ export class BaseComponent<
   }
 
   public remove(): void {
-    if (this.parent) {
-      this.parent.removeChild(this);
-    }
-    this._node.remove();
-    this.releaseParent();
+    const container = this._node.parentNode;
+    const owner = this.parent;
+    if (owner?.node === container) owner.removeChild(this);
+    else this.detachFrom(container);
   }
 
   public override appendTo(parent: HTMLElement): void {
-    super.appendTo(parent);
     const owner = this.parent;
     if (owner?.node === parent) {
-      owner.adoptChild(this, null);
+      owner.insertManagedChild(this, null);
     } else {
-      this.releaseParent();
+      super.appendTo(parent);
+      this.releaseStaleParent();
     }
   }
 
@@ -87,7 +85,7 @@ export class BaseComponent<
     try {
       super.destroy();
     } finally {
-      if (this.parent?.node !== this._node.parentNode) this.releaseParent();
+      this.releaseStaleParent();
     }
   }
 
@@ -114,47 +112,27 @@ export class BaseComponent<
   }
 
   public override removeChild(child: AnyBaseComponent): void {
-    const index = this.children.indexOf(child);
-    if (index > -1) {
-      this.children.splice(index, 1);
-      child.parent = null;
-      child.node.remove();
-      child.notifyChildRelease();
-    }
+    if (child.parent === this) child.detachFrom(this._node);
   }
 
   public moveTo(newParent: AnyBaseComponent, index?: number): void {
-    if (this.parent) {
-      const oldIndex = this.parent.children.indexOf(this);
-      if (oldIndex > -1) {
-        this.parent.children.splice(oldIndex, 1);
-      }
+    if (index === undefined) {
+      newParent.insertManagedChild(this, null);
+      return;
     }
-    this._node.remove();
+    if (!Number.isInteger(index) || index < 0) {
+      throw new RangeError('The destination index must be a nonnegative integer');
+    }
 
-    if (index !== undefined && index < newParent.children.length) {
-      const referenceNode = newParent.children[index]?.node;
-      if (!referenceNode) {
-        throw new Error('Reference node not found');
-      }
-      newParent._node.insertBefore(this._node, referenceNode);
-      newParent.children.splice(index, 0, this);
-    } else {
-      newParent._node.append(this._node);
-      newParent.children.push(this);
-    }
-    this.parent = newParent;
-    this.notifyChildRelease();
+    // The destination index counts the managed children with this component excluded.
+    const currentIndex = this.parent === newParent ? newParent.children.indexOf(this) : -1;
+    const offset = currentIndex >= 0 && currentIndex <= index ? 1 : 0;
+    const reference = newParent.children[index + offset] ?? null;
+    newParent.insertManagedChild(this, reference);
   }
 
   protected insertChildBeforeNode(child: AnyBaseComponent, reference: ChildNode | null): void {
-    this._node.insertBefore(child.node, reference);
-    const next = this.children.find(
-      (candidate) =>
-        candidate.node.parentNode === this._node &&
-        (child.node.compareDocumentPosition(candidate.node) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
-    );
-    this.adoptChild(child, next ?? null);
+    this.insertChildAt(child, reference);
   }
 
   protected trackChildRelease(child: AnyBaseComponent, onRelease: () => void): () => void {
@@ -171,12 +149,47 @@ export class BaseComponent<
     }
     if (reference) {
       if (child !== reference && this.children.includes(reference)) {
-        this._node.insertBefore(child.node, reference.node);
-        this.adoptChild(child, reference);
+        this.insertManagedChild(child, reference);
       }
     } else {
       this.append(child as unknown as NonNullable<C>);
     }
+  }
+
+  private insertManagedChild(child: AnyBaseComponent, reference: AnyBaseComponent | null): void {
+    this.insertChildAt(child, reference?.node ?? null, reference);
+  }
+
+  private insertChildAt(
+    child: AnyBaseComponent,
+    referenceNode: ChildNode | null,
+    reference?: AnyBaseComponent | null,
+  ): void {
+    this._node.insertBefore(child.node, referenceNode);
+    // Custom-element callbacks may have transferred the child or moved the reference.
+    if (child.node.parentNode !== this._node) {
+      if (child.parent) child.releaseStaleParent();
+      return;
+    }
+
+    const next =
+      reference !== undefined && child.node.nextSibling === referenceNode
+        ? reference
+        : this.children.find(
+            (candidate) =>
+              candidate.node.parentNode === this._node &&
+              (child.node.compareDocumentPosition(candidate.node) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+          );
+    this.adoptChild(child, next ?? null);
+  }
+
+  private detachFrom(container: ParentNode | null): void {
+    this.releaseParent();
+    if (this._node.parentNode === container) this._node.remove();
+  }
+
+  private releaseStaleParent(): void {
+    if (this.parent?.node !== this._node.parentNode) this.releaseParent();
   }
 
   private adoptChild(child: AnyBaseComponent, reference: AnyBaseComponent | null): void {

@@ -4,6 +4,40 @@ import { div$ } from '../component-tags';
 import { $ } from '../signals';
 
 describe('reactive child ownership', () => {
+  it('does not claim a reactive branch transferred by a connected callback', () => {
+    const branch = div$({});
+    const target = div$({});
+    const current = $<typeof branch | null>(null);
+    const host = div$({}, current);
+    const cleanup = vi.fn();
+    branch.subscribe(cleanup);
+    customElements.define(
+      'signal-redirect-branch',
+      class extends HTMLElement {
+        public connectedCallback(): void {
+          if (branch.node.parentNode === host.node) branch.moveTo(target);
+        }
+      },
+    );
+    branch.node.append(document.createElement('signal-redirect-branch'));
+    document.body.append(host.node, target.node);
+
+    try {
+      current.value = branch;
+      current.value = null;
+      host.destroy();
+      expect(target.node.firstChild).toBe(branch.node);
+      expect(target.children).toEqual([branch]);
+      expect(branch.parent).toBe(target);
+      expect(cleanup).not.toHaveBeenCalled();
+      target.destroy();
+      expect(cleanup).toHaveBeenCalledTimes(1);
+    } finally {
+      host.node.remove();
+      target.node.remove();
+    }
+  });
+
   it('reuses a hidden branch in its original position and releases all owned branches on destroy', () => {
     const text = $('initial');
     const click = vi.fn();
