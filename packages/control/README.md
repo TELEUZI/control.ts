@@ -53,6 +53,20 @@ const app = document.getElementById('app');
 mount(app!, menu);
 ```
 
+### Mounting and replacing a root
+
+`mount(container, app)` uses the container for a single root and replaces its contents. When you pass a
+`Control`, replacing it through `mount` calls its `destroy()` method, which releases its subscriptions and managed
+children. Mounting the same instance again preserves it. To move a managed root to another container, pass the
+instance to `mount` there.
+
+An ordinary `HTMLElement` is mounted as a DOM node. Its caller owns any resources attached to it. Passing the node of
+a mounted root or one of its managed children transfers that component to the destination container. Markup outside
+the container is preserved.
+
+If destruction throws, the replacement stays mounted and `mount` propagates the error. The caller can retry cleanup
+through the previous component instance.
+
 ## License
 
 сontrol.ts is licensed under the MIT License.
