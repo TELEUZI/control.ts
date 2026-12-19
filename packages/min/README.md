@@ -1,64 +1,93 @@
-# control.ts - Control your code with ease
+# @control.ts/min
 
-**control.ts** is a lightweight (<1kb) and versatile UI library for building modern web applications with ease. With its intuitive syntax and powerful features, сontrol.ts simplifies the process of creating dynamic user interfaces.
+Zero-reactivity-dependency HTML element factories and managed `BaseComponent` factories built on `@control.ts/control`. Designed for strict TypeScript authoring and tree-shaking so you only bundle the exact primitives you import.
 
-## Features
+## Highlights
 
-- **Easy-to-Use API:** сontrol.ts provides a familiar interface, with classes and functions named after HTML elements, making it simple to create and manipulate UI components.
+- **Plain HTML factories (`div()`, `a()`, `input()`, …)**: Return native `HTMLElement` nodes with strict DOM prop, `aria-*`/`data-*`, and `style` typing (`552 B` gzipped for plain `div()`).
+- **Managed `BaseComponent` factories (`div$()`, `button$()`, …)**: Wrap elements in `BaseComponent` with single-parent child ownership, `moveTo()`, `remove()`, `subscribe()`, and deterministic `destroy()` teardown (`1,901 B` gzipped for `div$()`).
+- **Drag & Drop re-exports**: Includes `attachDraggable`, `attachDropZone`, `makeDraggable`, `makeDropZone`, and `@control.ts/min/dnd/dnd.css`.
 
-- **Modular Design:** Each component is designed to be modular, allowing for easy customization and integration into existing projects.
-
-- **TypeScript Support:** Built with TypeScript, сontrol.ts offers type safety and enhanced code readability, making it a great choice for large-scale projects.
+Need fine-grained reactive signals and `syncKeyedList`? Use **[`@control.ts/signals`](../signals/README.md)**.
 
 ## Installation
 
-To install control.ts, simply run:
-
 ```bash
-npm install @control.ts/min
-
-// or
-
 pnpm add @control.ts/min
-
-// or
-
-yarn add @control.ts/min
 ```
 
-## Getting Started
+## Public Subpath Exports
 
-Using сontrol.ts is straightforward. Here's a basic example of creating a menu with links:
+- `@control.ts/min` — full barrel export (element tags, component tags, `BaseComponent`, `mount`, DnD)
+- `@control.ts/min/element-tags` — plain typed HTML element factories (`div`, `a`, `input`, …)
+- `@control.ts/min/component-tags` — managed `BaseComponent` factories (`div$`, `button$`, …)
+- `@control.ts/min/base-component` — `BaseComponent` class
+- `@control.ts/min/factories` — `createElement`, `createElementFactory`, `createElementFactoryWithCustomProps`, `createElementFactory$`
+- `@control.ts/min/mount` — `mount(root, app)`
+- `@control.ts/min/bc-to-fc` — `bcToFc` and `bc$`
+- `@control.ts/min/dnd` — drag-and-drop helpers and controllers
+- `@control.ts/min/dnd/dnd.css` — optional default drag-and-drop styles
+
+## Usage
+
+### Plain Element Factories (Zero Wrapper Overhead)
 
 ```typescript
-import { nav, ul, li, a, mount } from '@control.ts/min';
+import { a, div, input, label, mount } from '@control.ts/min';
 
-const links = [
-  { href: '/', text: 'Home' },
-  { href: '/about', text: 'About' },
-  { href: '/contact', text: 'Contact' },
-];
+const searchInput = input({
+  id: 'docs-search',
+  type: 'search',
+  placeholder: 'Filter components...',
+  'aria-label': 'Search documentation',
+});
 
-const menu = nav(
-  {
-    className: 'nav-menu',
-  },
-  ul(
-    { className: 'menu' },
-    ...links.map((link) => li({ className: 'menu-item' }, a({ href: link.href, txt: link.text }))),
-  ),
+const card = div(
+  { className: 'search-box' },
+  label({ htmlFor: 'docs-search', txt: 'Search' }),
+  searchInput,
+  a({ href: '#results', txt: 'Jump to results' }),
 );
 
-const app = document.getElementById('app');
-mount(app!, menu);
+const root = document.getElementById('app');
+if (root) {
+  mount(root, card);
+}
 ```
+
+### Managed `BaseComponent` Factories & Lifecycle Cleanup
+
+```typescript
+import { button$, div$, mount, p$ } from '@control.ts/min';
+
+let count = 0;
+const label = p$({ txt: 'Count: 0' });
+const incrementBtn = button$({
+  type: 'button',
+  txt: 'Increment',
+  onclick: () => {
+    count += 1;
+    label.setTextContent(`Count: ${count}`);
+  },
+});
+
+const counter = div$({ className: 'counter' }, label, incrementBtn);
+counter.subscribe(() => {
+  count = 0;
+});
+
+const root = document.getElementById('app');
+if (root) {
+  mount(root, counter);
+}
+```
+
+## Documentation
+
+- [Getting Started Guide](../../docs/getting-started.md)
+- [Compatibility & Lifecycle Contract](../../docs/compatibility-and-lifecycle.md)
+- [Root README](../../README.md)
 
 ## License
 
-сontrol.ts is licensed under the MIT License.
-
-## Contact
-
-Have questions or need support? Feel free to reach out to us at [support](mailto:ikk.pott@gmail.com).
-
----
+MIT

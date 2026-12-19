@@ -13,7 +13,9 @@
     "lint:fix": "eslint --fix ./stories"
   },
   "dependencies": {
-    "@control.ts/design-system": "workspace:*"
+    "@control.ts/control": "workspace:*",
+    "@control.ts/design-system": "workspace:*",
+    "@control.ts/signals": "workspace:*"
   },
   "devDependencies": {
     "@chromatic-com/storybook": "^5.2.1",

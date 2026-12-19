@@ -1,92 +1,106 @@
-# control.ts - Control your code with ease
+# @control.ts/control
 
-**control.ts** is a lightweight (<1kb) and versatile UI library for building modern web applications with ease. With its intuitive syntax and powerful features, сontrol.ts simplifies the process of creating dynamic user interfaces.
+The core foundation of **control.ts**. Provides the `Control` abstract base class, the `BaseComponent` managed DOM wrapper, `dom-props` utilities, factory builders (`createElementFactory`, `createElementFactoryFabric`), `mount()`, and attachable drag-and-drop controllers (`attachDraggable`, `attachDropZone`).
 
-## Features
+## When to Install `@control.ts/control` vs `@control.ts/min` or `@control.ts/signals`
 
-- **Easy-to-Use API:** сontrol.ts provides a familiar interface, with classes and functions named after HTML elements, making it simple to create and manipulate UI components.
-
-- **Modular Design:** Each component is designed to be modular, allowing for easy customization and integration into existing projects.
-
-- **TypeScript Support:** Built with TypeScript, сontrol.ts offers type safety and enhanced code readability, making it a great choice for large-scale projects.
+- Install **`@control.ts/control`** directly when you are building a custom component class hierarchy, custom element factory layer, or standalone DOM prop / drag-and-drop tooling without the full tag catalog.
+- Install **[`@control.ts/min`](../min/README.md)** for ready-to-use typed HTML element factories (`div()`, `a()`, `input()`) and managed `BaseComponent` factories (`div$()`, `button$()`) with zero reactivity dependencies.
+- Install **[`@control.ts/signals`](../signals/README.md)** for Preact Signals reactive props, styles, attributes, conditional children, and `syncKeyedList`.
 
 ## Installation
 
-To install control.ts, simply run:
-
 ```bash
-npm install @control.ts/min
-
-// or
-
-pnpm add @control.ts/min
-
-// or
-
-yarn add @control.ts/min
+pnpm add @control.ts/control
 ```
 
-## Getting Started
+## Public Subpath Exports
 
-Using сontrol.ts is straightforward. Here's a basic example of creating a menu with links:
+- `@control.ts/control` — full barrel export
+- `@control.ts/control/control` — `Control`, `Props`, `ComponentProps`, `Unsubscribe`
+- `@control.ts/control/dom-props` — `applyDomProps`, `applyDomProp`, `applyStyle`, `applyText`, `StyleProps`, `AriaAndDataAttributes`
+- `@control.ts/control/factories` — `createElement`, `createElementFactory`, `createElementFactoryWithCustomProps`, `createElementFactoryFabric`
+- `@control.ts/control/mount` — `mount(root, app)`
+- `@control.ts/control/element-tags` — plain HTML tag factories map
+- `@control.ts/control/dnd` — `attachDraggable`, `attachDropZone`, `makeDraggable`, `makeDropZone`, `createDraggable`, `createDropZone`, `DragDropManager`
+- `@control.ts/control/dnd/dnd.css` — optional default drag-and-drop styles
+
+## Core Usage
+
+### Managed Components, `dom-props`, and `createElementFactory`
 
 ```typescript
-import { nav, ul, li, a, mount } from '@control.ts/min';
+import {
+  applyStyle,
+  BaseComponent,
+  createElementFactory,
+  createElementFactoryFabric,
+  mount,
+} from '@control.ts/control';
 
-const links = [
-  { href: '/', text: 'Home' },
-  { href: '/about', text: 'About' },
-  { href: '/contact', text: 'Contact' },
-];
+const makeHeading = createElementFactory('h2');
+const makeComponent = createElementFactoryFabric(BaseComponent);
+const section$ = makeComponent('section');
 
-const menu = nav(
-  {
-    className: 'nav-menu',
-  },
-  ul(
-    { className: 'menu' },
-    ...links.map((link) => li({ className: 'menu-item' }, a({ href: link.href, txt: link.text }))),
-  ),
-);
+const heading = makeHeading({ txt: 'Core Layer' });
+const card = new BaseComponent<HTMLDivElement>({
+  tag: 'div',
+  className: 'panel',
+  'aria-live': 'polite',
+  txt: 'Managed node',
+});
 
-const app = document.getElementById('app');
-mount(app!, menu);
+applyStyle(card.node, {
+  '--panel-border': '#cbd5e1',
+  border: '1px solid var(--panel-border)',
+  padding: '12px',
+});
+
+const root = section$({ className: 'container' }, heading, card);
+
+const container = document.getElementById('app');
+if (container) {
+  mount(container, root);
+}
 ```
 
-### Managed trees
+### Attachable Drag & Drop (`attachDraggable` / `attachDropZone`)
 
-- `moveTo(parent, index?)` transfers a component and keeps its subscriptions. The index is the zero-based position in
-  the destination's managed children after excluding the component being moved. Omit the index or pass one at or
-  beyond the end to append. Negative, fractional, and non-finite indices throw `RangeError` before moving the node.
-- `remove()` detaches the component and `parent.removeChild(child)` detaches a child owned by that parent. Both preserve
-  subscriptions. If the child's node is already under another DOM parent, `removeChild` clears the old ownership and
-  leaves the node where it is.
-- `replaceWith(child)` transfers ownership of a managed replacement and detaches the old component. Use `destroy()`
-  to remove a component and release its subscriptions and managed descendants.
+```typescript
+import '@control.ts/control/dnd/dnd.css';
 
-Plain DOM nodes can appear among managed children. Indices count managed components only. Direct edits through
-`.node` bypass ownership tracking. Use the component methods to keep the managed tree in sync with the DOM.
+import { attachDraggable, attachDropZone, BaseComponent } from '@control.ts/control';
 
-### Mounting and replacing a root
+const zone = new BaseComponent({ tag: 'div', className: 'drop-zone' });
+const item = new BaseComponent({ tag: 'div', tabIndex: 0, txt: 'Draggable item' });
 
-`mount(container, app)` uses the container for a single root and replaces its contents. When you pass a
-`Control`, replacing it through `mount` calls its `destroy()` method, which releases its subscriptions and managed
-children. Mounting the same instance again preserves it. To move a managed root to another container, pass the
-instance to `mount` there.
+zone.append(item);
 
-An ordinary `HTMLElement` is mounted as a DOM node. Its caller owns any resources attached to it. Passing the node of
-a mounted root or one of its managed children transfers that component to the destination container. Markup outside
-the container is preserved.
+const dragController = attachDraggable(item, {
+  dragClass: 'drag-source',
+  ghostClass: 'dragging-ghost',
+});
 
-If destruction throws, the replacement stays mounted and `mount` propagates the error. The caller can retry cleanup
-through the previous component instance.
+const zoneController = attachDropZone(zone, {
+  orientation: 'vertical',
+  onDrop: (draggable, targetZone, index) => {
+    draggable.moveTo(targetZone, index);
+  },
+});
+
+// Detach controllers explicitly or destroy components to clean up automatically
+item.subscribe(() => {
+  dragController.detach();
+  zoneController.detach();
+});
+```
+
+## Documentation
+
+- [Getting Started Guide](../../docs/getting-started.md)
+- [Compatibility & Lifecycle Contract](../../docs/compatibility-and-lifecycle.md)
+- [Root README](../../README.md)
 
 ## License
 
-сontrol.ts is licensed under the MIT License.
-
-## Contact
-
-Have questions or need support? Feel free to reach out to us at [support](mailto:ikk.pott@gmail.com).
-
----
+MIT

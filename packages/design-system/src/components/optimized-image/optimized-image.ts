@@ -139,19 +139,21 @@ export type OptimizedImageProps =
   | BaseOptimizedImageProps;
 
 const createPlaceholder = (img: BaseComponent<HTMLImageElement>, placeholder: string, blur?: number) => {
-  const styles: Partial<CSSStyleDeclaration> = {
+  const styles = {
     filter: `blur(${blur ?? defaultBlurAmount}px)`,
     backgroundImage: `url(${placeholder})`,
     backgroundPosition: '50%, 50%',
     backgroundRepeat: 'no-repeat',
     backgroundSize: 'cover',
     overflow: 'hidden',
-  };
+  } satisfies Partial<CSSStyleDeclaration>;
 
   img.stylize(styles);
 
   return () => {
-    img.unstylize(...keys(styles));
+    keys(styles).forEach((key) => {
+      img.node.style[key] = '';
+    });
   };
 };
 
@@ -203,7 +205,18 @@ const getPlaceholderUrl = (props: OptimizedImagePropsWithPlaceholder) => {
  * })
  */
 export const OptimizedImage = (props: OptimizedImageProps) => {
-  const { src, laziness = 'lazy', width, height, alt, blur, fill: isFill, srcset, sizes } = validateProps(props);
+  const {
+    src,
+    laziness = 'lazy',
+    width,
+    height,
+    alt,
+    blur,
+    fill: isFill,
+    srcset,
+    sizes,
+    loader,
+  } = validateProps(props);
 
   const img = new BaseComponent<OptimizedImageElement>({
     src,
@@ -215,7 +228,7 @@ export const OptimizedImage = (props: OptimizedImageProps) => {
   });
 
   if (srcset) {
-    img.node.srcset = generateSrcset(src, srcset, width);
+    img.node.srcset = generateSrcset(src, srcset, width, loader);
   }
 
   if (hasPlaceholder(props)) {

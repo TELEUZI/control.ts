@@ -91,4 +91,19 @@ export const Density: Story = {
   },
 };
 
+export const CustomLoader: Story = {
+  args: {
+    src: 'duck.jpeg',
+    srcset: '1300w, 1500w',
+    sizes: '(max-width: 1300px) 1300px, 1500px',
+    alt: 'Custom loader srcset',
+    width: 500,
+    height: 500,
+    loader: ({ src, width }: Parameters<NonNullable<OptimizedImageProps['loader']>>[0]) => {
+      const dotIndex = src.lastIndexOf('.');
+      return `${src.slice(0, dotIndex)}-${width}${src.slice(dotIndex)}`;
+    },
+  },
+};
+
 export default meta;
