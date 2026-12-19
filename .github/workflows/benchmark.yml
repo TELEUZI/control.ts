@@ -26,12 +26,10 @@ jobs:
       - name: Install both checkouts with their lockfiles
         run: |
           pnpm install --frozen-lockfile
-          # Select the same pnpm version for the base when it pins an older pnpm.
-          node -e 'const fs = require("node:fs"); const file = "benchmark-base/package.json"; const manifest = require("./" + file); manifest.packageManager = require("./package.json").packageManager; fs.writeFileSync(file, JSON.stringify(manifest));'
-          pnpm --dir benchmark-base install --frozen-lockfile
+          (cd benchmark-base && pnpm install --frozen-lockfile)
       - name: Build benchmark dependencies
         run: |
-          pnpm --dir benchmark-base --filter @control.ts/control run build
+          (cd benchmark-base && pnpm --filter @control.ts/control run build)
           pnpm --filter @control.ts/control run build
       - name: Run the same benchmarks on base and PR
         shell: bash
@@ -48,7 +46,7 @@ jobs:
               echo "### $variant"
               echo '```text'
               for package in min signals; do
-                NO_COLOR=1 pnpm --dir "$checkout" --filter "@control.ts/$package" exec vitest bench --run
+                (cd "$checkout" && NO_COLOR=1 pnpm --filter "@control.ts/$package" exec vitest bench --run)
               done
               echo '```'
             done
