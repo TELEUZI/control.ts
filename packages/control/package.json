@@ -62,6 +62,11 @@
       "require": "./dist/element-tags.js",
       "import": "./dist/element-tags.mjs"
     },
+    "./svg": {
+      "types": "./dist/svg.d.ts",
+      "require": "./dist/svg.js",
+      "import": "./dist/svg.mjs"
+    },
     "./dnd": {
       "types": "./dist/dnd/index.d.ts",
       "require": "./dist/dnd.js",

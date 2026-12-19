@@ -1,7 +1,7 @@
 import type { BaseComponent } from '@control.ts/min';
 
 import type { OptimizedImageElement } from '../optimized-image';
-import { type Dimensions, findClosestToRatio, flatRatio, ratio, wrap } from './deminsions';
+import { type Dimensions, findClosestToRatio, flatRatio, ratio, wrap } from './dimensions';
 import { objectFromEntries } from './object-from-entries';
 
 const sides = ['left', 'right', 'top', 'bottom'] as const;

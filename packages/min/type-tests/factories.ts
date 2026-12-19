@@ -1,4 +1,5 @@
 import { a$, button$, div$, input, input$ } from '@control.ts/min';
+import { path as svgPath, svg } from '@control.ts/min/svg';
 
 input({ value: 'ok' });
 div$({
@@ -18,3 +19,18 @@ div$({ value: 'bad' });
 div$<HTMLInputElement>({});
 // @ts-expect-error input value is a string
 input$({ value: 42 });
+
+export const svgNode: SVGSVGElement = svg(
+  {
+    viewBox: '0 0 24 24',
+    width: 24,
+    height: 24,
+    'stroke-width': 2,
+    'aria-hidden': true,
+    onclick: (e) => {
+      void e.clientX;
+    },
+  },
+  svgPath({ d: 'M0 0h24v24H0z' }),
+);
+export const pathNode: SVGPathElement = svgPath({ d: 'M0 0L10 10' });

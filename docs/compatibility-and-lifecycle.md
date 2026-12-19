@@ -8,16 +8,17 @@ Only the entrypoints listed in each package's `exports` map are part of the publ
 
 ### `@control.ts/control`
 
-| Import path                        | Purpose                                                                           |
-| ---------------------------------- | --------------------------------------------------------------------------------- |
-| `@control.ts/control`              | Full core barrel (`Control`, `BaseComponent`, `dom-props`, `factories`, `mount`)  |
-| `@control.ts/control/control`      | `Control` abstract base class, `Props`, `ComponentProps`, `Unsubscribe`           |
-| `@control.ts/control/dom-props`    | `applyDomProps`, `applyDomProp`, `applyStyle`, `applyText`, `StyleProps`          |
-| `@control.ts/control/factories`    | `createElement`, `createElementFactory`, `createElementFactoryFabric`, `TagName`  |
-| `@control.ts/control/mount`        | `mount(root, app)` container root manager                                         |
-| `@control.ts/control/element-tags` | Core element tag factory map                                                      |
-| `@control.ts/control/dnd`          | `attachDraggable`, `attachDropZone`, `makeDraggable`, `makeDropZone`, controllers |
-| `@control.ts/control/dnd/dnd.css`  | Optional default drag-and-drop stylesheet                                         |
+| Import path                        | Purpose                                                                             |
+| ---------------------------------- | ----------------------------------------------------------------------------------- |
+| `@control.ts/control`              | Full core barrel (`Control`, `BaseComponent`, `dom-props`, `factories`, `mount`)    |
+| `@control.ts/control/control`      | `Control` abstract base class, `Props`, `ComponentProps`, `Unsubscribe`             |
+| `@control.ts/control/dom-props`    | `applyDomProps`, `applyDomProp`, `applyStyle`, `applyText`, `StyleProps`            |
+| `@control.ts/control/factories`    | `createElement`, `createElementFactory`, `createElementFactoryFabric`, `TagName`    |
+| `@control.ts/control/mount`        | `mount(root, app)` container root manager                                           |
+| `@control.ts/control/element-tags` | Core element tag factory map                                                        |
+| `@control.ts/control/svg`          | Tree-shakable SVG namespace factories (`svg`, `path`, `circle`, `createSvgElement`) |
+| `@control.ts/control/dnd`          | `attachDraggable`, `attachDropZone`, `makeDraggable`, `makeDropZone`, controllers   |
+| `@control.ts/control/dnd/dnd.css`  | Optional default drag-and-drop stylesheet                                           |
 
 ### `@control.ts/min`
 
@@ -27,6 +28,7 @@ Only the entrypoints listed in each package's `exports` map are part of the publ
 | `@control.ts/min/base-component` | `BaseComponent` wrapper class                                                  |
 | `@control.ts/min/component-tags` | Managed component factories (`div$`, `button$`, `input$`, etc.)                |
 | `@control.ts/min/element-tags`   | Plain typed HTML element factories (`div`, `a`, `input`, etc.)                 |
+| `@control.ts/min/svg`            | Re-exported SVG namespace factories (`svg`, `path`, `circle`, etc.)            |
 | `@control.ts/min/factories`      | Re-exported factory utilities                                                  |
 | `@control.ts/min/mount`          | Re-exported `mount` helper                                                     |
 | `@control.ts/min/bc-to-fc`       | `bcToFc` adapter and `bc$` factory                                             |
@@ -41,6 +43,7 @@ Only the entrypoints listed in each package's `exports` map are part of the publ
 | `@control.ts/signals/base-component` | Signal-aware `BaseComponent`, `SignalProps`, `BaseComponentChild`         |
 | `@control.ts/signals/component-tags` | Reactive component factories (`div$`, `button$`, `form$`, `input$`, etc.) |
 | `@control.ts/signals/element-tags`   | Plain typed HTML element factories                                        |
+| `@control.ts/signals/svg`            | Re-exported SVG namespace factories (`svg`, `path`, `circle`, etc.)       |
 | `@control.ts/signals/factories`      | Re-exported factory utilities                                             |
 | `@control.ts/signals/mount`          | Re-exported `mount` helper                                                |
 | `@control.ts/signals/signals`        | `$`, `$$`, `batch`, `effect`, `Signal`, `ReadonlySignal`, `untracked`     |
@@ -60,7 +63,8 @@ A managed `BaseComponent` has at most one managing `parent` at any point in time
 ### Detach, Destroy, and `mount()` Semantics
 
 - **`remove()` and `parent.removeChild(child)`**: Detach the component from its parent and remove its node from the DOM while preserving `subscriptions` and internal state so the component can be re-attached later.
-- **`destroy()`**: Recursively calls `destroy()` on managed `children`, removes `this.node` from the DOM, runs `unsubscribeAll()` (idempotently draining all registered cleanup callbacks), and clears any stale `parent` reference.
+- **`destroy()`**: Recursively calls `destroy()` on managed `children`, removes `this.node` from the DOM, runs `unsubscribeAll()` (idempotently draining all registered cleanup callbacks, including listeners attached via `on()`, `once()`, and `listen()`), and clears any stale `parent` reference.
+- **`on()`, `once()`, `off()`, and `listen(target, ...)`**: Listeners registered via `on()`, `once()`, and `listen()` return an `Unsubscribe` handle and are automatically removed on `destroy()`. `once()` removes its cleanup entry once fired; `off()` removes matching `on()`/`once()` listeners and their cleanup entries.
 - **`destroyChildren()`**: Destroys all managed children owned by the component without destroying the parent itself.
 - **`mount(container, app)`**: Manages a single root inside `container`. Replacing a mounted `Control` via `mount()` destroys the previous managed root; mounting the same instance again into the same container preserves its subscriptions. Moving a mounted component to a new container transfers it without destroying it.
 - **Host sibling preservation**: Mounting into a dedicated slot element (or attaching with `component.appendTo(slot)`) leaves sibling host DOM nodes outside that slot untouched.

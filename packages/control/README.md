@@ -22,6 +22,7 @@ pnpm add @control.ts/control
 - `@control.ts/control/factories` — `createElement`, `createElementFactory`, `createElementFactoryWithCustomProps`, `createElementFactoryFabric`
 - `@control.ts/control/mount` — `mount(root, app)`
 - `@control.ts/control/element-tags` — plain HTML tag factories map
+- `@control.ts/control/svg` — tree-shakable SVG namespace factories (`svg`, `g`, `path`, `circle`, `createSvgElement`, `createSvgElementFactory`)
 - `@control.ts/control/dnd` — `attachDraggable`, `attachDropZone`, `makeDraggable`, `makeDropZone`, `createDraggable`, `createDropZone`, `DragDropManager`
 - `@control.ts/control/dnd/dnd.css` — optional default drag-and-drop styles
 
@@ -92,6 +93,29 @@ const zoneController = attachDropZone(zone, {
 item.subscribe(() => {
   dragController.detach();
   zoneController.detach();
+});
+```
+
+### Auto-Cleaned Event Listeners & SVG Factories (`@control.ts/control/svg`)
+
+```typescript
+import { BaseComponent } from '@control.ts/control';
+import { path, svg } from '@control.ts/control/svg';
+
+const icon = svg(
+  { viewBox: '0 0 24 24', width: 20, height: 20, fill: 'none', stroke: 'currentColor', 'aria-hidden': true },
+  path({ d: 'M5 12h14', 'stroke-width': 2 }),
+);
+
+const widget = new BaseComponent({ tag: 'div', className: 'icon-widget' });
+widget.node.append(icon);
+
+// Both node and external listeners are automatically removed on widget.destroy()
+widget.on('click', () => {
+  widget.toggleClass('active');
+});
+widget.listen(window, 'resize', () => {
+  widget.setAttribute('data-width', String(window.innerWidth));
 });
 ```
 

@@ -70,6 +70,11 @@
       "require": "./dist/bc-to-fc.js",
       "import": "./dist/bc-to-fc.mjs"
     },
+    "./svg": {
+      "types": "./dist/svg.d.ts",
+      "require": "./dist/svg.js",
+      "import": "./dist/svg.mjs"
+    },
     "./dnd": {
       "types": "./dist/dnd/index.d.ts",
       "require": "./dist/dnd.js",

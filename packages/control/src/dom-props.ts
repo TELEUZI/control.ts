@@ -17,7 +17,7 @@ export function isIgnoredDomProp(key: string): boolean {
   return key === 'tag' || key === 'tagName' || key === 'txt' || key === 'style' || key === 'children';
 }
 
-export function applyAttribute(node: HTMLElement, name: string, value: unknown): void {
+export function applyAttribute(node: Element, name: string, value: unknown): void {
   if (value == null) {
     node.removeAttribute(name);
     return;
@@ -25,12 +25,12 @@ export function applyAttribute(node: HTMLElement, name: string, value: unknown):
   node.setAttribute(name, String(value));
 }
 
-export function applyText(node: HTMLElement, value: unknown): void {
+export function applyText(node: Node, value: unknown): void {
   node.textContent = value == null ? '' : String(value);
 }
 
 export function applyStyle(
-  node: HTMLElement,
+  node: HTMLElement | SVGElement,
   style: StyleProps | null | undefined,
   previousStyle?: StyleProps | null,
 ): void {

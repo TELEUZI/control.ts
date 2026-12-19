@@ -81,6 +81,11 @@
       "types": "./dist/keyed-list.d.ts",
       "require": "./dist/keyed-list.js",
       "import": "./dist/keyed-list.mjs"
+    },
+    "./svg": {
+      "types": "./dist/svg.d.ts",
+      "require": "./dist/svg.js",
+      "import": "./dist/svg.mjs"
     }
   },
   "main": "./dist/index.js",
