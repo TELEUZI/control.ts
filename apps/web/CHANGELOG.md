@@ -1,5 +1,12 @@
 # @control.ts/movie-app
 
+## 0.0.7
+
+### Patch Changes
+
+- Updated dependencies [bfc43d2]
+  - @control.ts/signals@0.2.0
+
 ## 0.0.6
 
 ### Patch Changes
