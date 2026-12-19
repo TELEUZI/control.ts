@@ -90,7 +90,7 @@ const meta: Meta = {
 
       const disposeEffect = effect(() => {
         void sharedTick.value;
-        widgetEffectRuns.value += 1;
+        widgetEffectRuns.value = widgetEffectRuns.peek() + 1;
       });
       activeSubscriptions.value += 1;
 
