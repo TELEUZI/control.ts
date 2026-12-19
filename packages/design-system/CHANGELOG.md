@@ -1,5 +1,12 @@
 # @control.ts/design-system
 
+## 0.0.9
+
+### Patch Changes
+
+- Updated dependencies [bfc43d2]
+  - @control.ts/min@0.3.0
+
 ## 0.0.8
 
 ### Patch Changes
