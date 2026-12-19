@@ -1,8 +1,17 @@
 import { applyStyle as applyNodeStyle, type AriaAndDataAttributes, type StyleProps } from './dom-props';
+import { findControlByNode, registerControl } from './utils/control-registry';
 
 export type { AriaAndDataAttributes, AttributeValue, StyleProps } from './dom-props';
 
 export type Unsubscribe = () => void;
+
+interface ListenerRecord {
+  target: EventTarget;
+  event: string;
+  callback: EventListenerOrEventListenerObject;
+  capture: boolean;
+  cleanup: Unsubscribe;
+}
 
 export type PossibleChild<C extends HTMLElement, Component> = C | Component | null;
 
@@ -22,14 +31,24 @@ export type Props<T extends HTMLElement = HTMLElement> = Partial<
     style?: StyleProps;
   };
 
+function isCapture(options?: AddEventListenerOptions | boolean): boolean {
+  return typeof options === 'boolean' ? options : Boolean(options?.capture);
+}
+
+function removeItem<T>(list: T[] | undefined, item: T): void {
+  if (!list) return;
+  const index = list.indexOf(item);
+  if (index !== -1) list.splice(index, 1);
+}
+
 export abstract class Control<T extends HTMLElement = HTMLElement> {
   /** @internal Look up an existing wrapper during a mount transfer. */
   public static findByNode(root: Control, node: HTMLElement): Control | undefined {
-    let control: Control | undefined = root;
-    while (control && control.node !== node) {
-      control = control.children.find((child) => child.node.contains(node));
-    }
-    return control;
+    return findControlByNode(root, node);
+  }
+
+  constructor() {
+    registerControl(this);
   }
 
   protected abstract _node: T;
@@ -37,6 +56,8 @@ export abstract class Control<T extends HTMLElement = HTMLElement> {
   protected abstract children: Control[];
 
   public subscriptions: Unsubscribe[] = [];
+
+  private eventCleanups?: ListenerRecord[];
 
   public get node(): T {
     return this._node;
@@ -99,16 +120,144 @@ export abstract class Control<T extends HTMLElement = HTMLElement> {
     parent.append(this._node);
   }
 
-  public on(event: string, callback: (e: Event) => void): void {
-    this._node.addEventListener(event, callback);
+  public listen<K extends keyof WindowEventMap>(
+    target: Window,
+    event: K,
+    callback: (e: WindowEventMap[K]) => void,
+    options?: AddEventListenerOptions | boolean,
+  ): Unsubscribe;
+  public listen<K extends keyof DocumentEventMap>(
+    target: Document,
+    event: K,
+    callback: (e: DocumentEventMap[K]) => void,
+    options?: AddEventListenerOptions | boolean,
+  ): Unsubscribe;
+  public listen<K extends keyof HTMLElementEventMap>(
+    target: HTMLElement,
+    event: K,
+    callback: (e: HTMLElementEventMap[K]) => void,
+    options?: AddEventListenerOptions | boolean,
+  ): Unsubscribe;
+  public listen(
+    target: EventTarget,
+    event: string,
+    callback: EventListenerOrEventListenerObject,
+    options?: AddEventListenerOptions | boolean,
+  ): Unsubscribe;
+  public listen(
+    target: EventTarget,
+    event: string,
+    callback: EventListenerOrEventListenerObject,
+    options?: AddEventListenerOptions | boolean,
+  ): Unsubscribe {
+    const capture = isCapture(options);
+    const isOnce = typeof options === 'object' && Boolean(options?.once);
+
+    let active = true;
+    const cleanup: Unsubscribe = () => {
+      if (!active) return;
+      active = false;
+      target.removeEventListener(event, actualListener, options);
+      removeItem(this.subscriptions, cleanup);
+      removeItem(this.eventCleanups, record);
+    };
+
+    const actualListener: EventListenerOrEventListenerObject = isOnce
+      ? (e: Event) => {
+          cleanup();
+          if (typeof callback === 'function') {
+            callback.call(target, e);
+          } else {
+            callback.handleEvent(e);
+          }
+        }
+      : callback;
+
+    const record: ListenerRecord = {
+      target,
+      event,
+      callback,
+      capture,
+      cleanup,
+    };
+
+    target.addEventListener(event, actualListener, options);
+    this.eventCleanups ??= [];
+    this.eventCleanups.push(record);
+    this.subscriptions.push(cleanup);
+
+    return cleanup;
   }
 
-  public once(event: string, callback: (e: Event) => void) {
-    this._node.addEventListener(event, callback, { once: true });
+  public on<K extends keyof HTMLElementEventMap>(
+    event: K,
+    callback: (e: HTMLElementEventMap[K]) => void,
+    options?: AddEventListenerOptions | boolean,
+  ): Unsubscribe;
+  public on(
+    event: string,
+    callback: EventListenerOrEventListenerObject,
+    options?: AddEventListenerOptions | boolean,
+  ): Unsubscribe;
+  public on(
+    event: string,
+    callback: EventListenerOrEventListenerObject,
+    options?: AddEventListenerOptions | boolean,
+  ): Unsubscribe {
+    return this.listen(this._node, event, callback, options);
   }
 
-  public off(event: string, callback: (e: Event) => void): void {
-    this._node.removeEventListener(event, callback);
+  public once<K extends keyof HTMLElementEventMap>(
+    event: K,
+    callback: (e: HTMLElementEventMap[K]) => void,
+    options?: AddEventListenerOptions | boolean,
+  ): Unsubscribe;
+  public once(
+    event: string,
+    callback: EventListenerOrEventListenerObject,
+    options?: AddEventListenerOptions | boolean,
+  ): Unsubscribe;
+  public once(
+    event: string,
+    callback: EventListenerOrEventListenerObject,
+    options?: AddEventListenerOptions | boolean,
+  ): Unsubscribe {
+    return this.listen(
+      this._node,
+      event,
+      callback,
+      typeof options === 'boolean' ? { capture: options, once: true } : { ...options, once: true },
+    );
+  }
+
+  public off<K extends keyof HTMLElementEventMap>(
+    event: K,
+    callback: (e: HTMLElementEventMap[K]) => void,
+    options?: AddEventListenerOptions | boolean,
+  ): void;
+  public off(
+    event: string,
+    callback: EventListenerOrEventListenerObject,
+    options?: AddEventListenerOptions | boolean,
+  ): void;
+  public off(
+    event: string,
+    callback: EventListenerOrEventListenerObject,
+    options?: AddEventListenerOptions | boolean,
+  ): void {
+    const capture = isCapture(options);
+    const matching = this.eventCleanups?.filter(
+      (record) =>
+        record.target === this._node &&
+        record.event === event &&
+        record.callback === callback &&
+        record.capture === capture,
+    );
+    if (matching?.length) {
+      for (const record of matching) record.cleanup();
+      return;
+    }
+    this._node.removeEventListener(event, callback, options);
   }
 
   public setAttribute(name: string, value: string): void {

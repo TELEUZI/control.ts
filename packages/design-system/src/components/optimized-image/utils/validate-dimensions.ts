@@ -1,5 +1,5 @@
 import { DesignSystemError } from '../../../utils/design-system-error';
-import type { Dimensions } from './deminsions';
+import type { Dimensions } from './dimensions';
 
 /** @internal */
 export const validateDimensions = (dimensions: Partial<Dimensions>) => {

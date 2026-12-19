@@ -14,7 +14,7 @@ This document records reproducible bundle-size budgets and microbenchmark measur
 ## Measurement Environment
 
 - **Node.js**: `v26.11.0` (`win32 x64`)
-- **Bundler / Test Runner**: Vite `8.0.16`, Vitest `4.1.8` (`jsdom`)
+- **Bundler / Test Runner**: Vite `8.4.4`, Vitest `4.1.8` (`jsdom`)
 
 ## Consumer Bundle Sizes & Budgets
 
@@ -22,11 +22,11 @@ Measured via `pnpm run check:size` (`scripts/check-bundle-size.mjs`, Vite produc
 
 | Scenario                                   | Minified (B) | Gzipped (B) | Budget (B) | Status |
 | ------------------------------------------ | -----------: | ----------: | ---------: | ------ |
-| `div` (`@control.ts/min`)                  |        1,160 |         552 |        700 | PASS   |
-| `div` (`@control.ts/min/element-tags`)     |        1,160 |         552 |        700 | PASS   |
-| `menu + mount` (`@control.ts/min`)         |        3,379 |       1,364 |      1,700 | PASS   |
-| `div$` (`@control.ts/min`)                 |        5,333 |       1,901 |      2,400 | PASS   |
-| `button$ + Signal` (`@control.ts/signals`) |       11,861 |       3,988 |      5,000 | PASS   |
+| `div` (`@control.ts/min`)                  |        1,088 |         538 |        700 | PASS   |
+| `div` (`@control.ts/min/element-tags`)     |        1,088 |         538 |        700 | PASS   |
+| `menu + mount` (`@control.ts/min`)         |        1,984 |         935 |      1,700 | PASS   |
+| `div$` (`@control.ts/min`)                 |        6,080 |       2,202 |      2,400 | PASS   |
+| `button$ + Signal` (`@control.ts/signals`) |       12,579 |       4,287 |      5,000 | PASS   |
 
 - **Tree-shaking check**: `div (@control.ts/min)` vs `div (@control.ts/min/element-tags)` delta is `+0 B` (limit `+32 B`).
 

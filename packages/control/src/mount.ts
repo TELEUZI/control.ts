@@ -1,4 +1,5 @@
-import { Control } from './control';
+import type { Control } from './control';
+import { findControlByNode, isControl } from './utils/control-registry';
 
 const mounts = new WeakMap<HTMLElement, { control?: Control }>();
 
@@ -7,7 +8,7 @@ function findMountedControl(node: HTMLElement): Control | undefined {
     const control = mounts.get(container)?.control;
     if (control?.node.parentNode !== container || !control.node.contains(node)) continue;
 
-    const child = Control.findByNode(control, node);
+    const child = findControlByNode(control, node);
     if (child) return child;
   }
 }
@@ -17,14 +18,14 @@ function findMountedControl(node: HTMLElement): Control | undefined {
  * Mounting the same node again preserves its subscriptions.
  */
 export function mount(root: HTMLElement, app: Control | HTMLElement): void {
-  const node = app instanceof Control ? app.node : app;
+  const node = isControl(app) ? app.node : app;
   const previousMount = mounts.get(root);
   const previous = previousMount?.control;
   const outgoing = previous?.node.parentNode === root && previous.node !== node ? previous : undefined;
   const source = node.parentElement;
   const sourceMount = source ? mounts.get(source) : undefined;
   const sourceControl = sourceMount?.control;
-  const control = app instanceof Control ? app : findMountedControl(node);
+  const control = isControl(app) ? app : findMountedControl(node);
   const current = { control };
   const children = Array.from(root.childNodes);
 

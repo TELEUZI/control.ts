@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -120,6 +121,183 @@ if (rootDiv && directDiv) {
       `Tree-shaking check passed: root div vs element-tags delta is ${diff >= 0 ? `+${diff}` : diff} B (limit +32 B).`,
     );
   }
+}
+
+function parseByteValue(cell) {
+  const match = cell
+    .replace(/`/g, '')
+    .trim()
+    .match(/^([\d,]+)(?:\s*B)?$/);
+  if (!match) return Number.NaN;
+  return Number.parseInt(match[1].replace(/,/g, ''), 10);
+}
+
+function getMarkdownRowCells(content, label) {
+  const lines = content.split(/\r?\n/);
+  for (const line of lines) {
+    if (!line.trim().startsWith('|')) continue;
+    const cells = line
+      .trim()
+      .slice(1, -1)
+      .split('|')
+      .map((cell) => cell.trim());
+    if (cells[0] === label) {
+      return cells;
+    }
+  }
+  return null;
+}
+
+function verifyDocsSync(measuredResults) {
+  const byName = new Map(measuredResults.map((row) => [row.name, row]));
+  const driftErrors = [];
+
+  const checkDoc = (relativePath, checks) => {
+    const fullPath = path.join(REPO_ROOT, relativePath);
+    const content = readFileSync(fullPath, 'utf8');
+
+    for (const check of checks) {
+      const result = byName.get(check.scenario);
+      if (!result) {
+        driftErrors.push(`${relativePath}: unknown scenario "${check.scenario}"`);
+        continue;
+      }
+
+      const cells = getMarkdownRowCells(content, check.label);
+      if (!cells) {
+        driftErrors.push(`${relativePath}: missing table row "${check.label}"`);
+        continue;
+      }
+
+      for (const column of check.columns) {
+        const expected = result[column.field];
+        const actual = parseByteValue(cells[column.index] ?? '');
+        if (actual !== expected) {
+          driftErrors.push(
+            `${relativePath} ("${check.label}", ${column.name}): documented ${cells[column.index] ?? '<missing>'} != measured ${expected.toLocaleString('en-US')} B`,
+          );
+        }
+      }
+    }
+  };
+
+  checkDoc('README.md', [
+    {
+      label: 'Plain `div()` (`@control.ts/min` or `@control.ts/min/element-tags`)',
+      scenario: 'div (@control.ts/min)',
+      columns: [
+        { index: 1, field: 'rawBytes', name: 'Minified' },
+        { index: 2, field: 'gzipBytes', name: 'Gzipped' },
+      ],
+    },
+    {
+      label: 'Menu with `mount()` (`@control.ts/min`)',
+      scenario: 'menu + mount (@control.ts/min)',
+      columns: [
+        { index: 1, field: 'rawBytes', name: 'Minified' },
+        { index: 2, field: 'gzipBytes', name: 'Gzipped' },
+      ],
+    },
+    {
+      label: 'Managed `div$()` (`BaseComponent`, `@control.ts/min`)',
+      scenario: 'div$ (@control.ts/min)',
+      columns: [
+        { index: 1, field: 'rawBytes', name: 'Minified' },
+        { index: 2, field: 'gzipBytes', name: 'Gzipped' },
+      ],
+    },
+    {
+      label: 'Reactive `button$()` + `Signal` (`@control.ts/signals`, incl. `@preact/signals-core`)',
+      scenario: 'button$ + Signal (@control.ts/signals)',
+      columns: [
+        { index: 1, field: 'rawBytes', name: 'Minified' },
+        { index: 2, field: 'gzipBytes', name: 'Gzipped' },
+      ],
+    },
+  ]);
+
+  checkDoc('docs/getting-started.md', [
+    {
+      label: '**Plain DOM factories**',
+      scenario: 'div (@control.ts/min)',
+      columns: [{ index: 2, field: 'gzipBytes', name: 'Measured Gzipped Size' }],
+    },
+    {
+      label: '**Managed `BaseComponent`**',
+      scenario: 'div$ (@control.ts/min)',
+      columns: [{ index: 2, field: 'gzipBytes', name: 'Measured Gzipped Size' }],
+    },
+    {
+      label: '**Reactive Signals**',
+      scenario: 'button$ + Signal (@control.ts/signals)',
+      columns: [{ index: 2, field: 'gzipBytes', name: 'Measured Gzipped Size' }],
+    },
+  ]);
+
+  checkDoc('docs/benchmarks-and-size.md', [
+    {
+      label: '`div` (`@control.ts/min`)',
+      scenario: 'div (@control.ts/min)',
+      columns: [
+        { index: 1, field: 'rawBytes', name: 'Minified (B)' },
+        { index: 2, field: 'gzipBytes', name: 'Gzipped (B)' },
+        { index: 3, field: 'budgetGzip', name: 'Budget (B)' },
+      ],
+    },
+    {
+      label: '`div` (`@control.ts/min/element-tags`)',
+      scenario: 'div (@control.ts/min/element-tags)',
+      columns: [
+        { index: 1, field: 'rawBytes', name: 'Minified (B)' },
+        { index: 2, field: 'gzipBytes', name: 'Gzipped (B)' },
+        { index: 3, field: 'budgetGzip', name: 'Budget (B)' },
+      ],
+    },
+    {
+      label: '`menu + mount` (`@control.ts/min`)',
+      scenario: 'menu + mount (@control.ts/min)',
+      columns: [
+        { index: 1, field: 'rawBytes', name: 'Minified (B)' },
+        { index: 2, field: 'gzipBytes', name: 'Gzipped (B)' },
+        { index: 3, field: 'budgetGzip', name: 'Budget (B)' },
+      ],
+    },
+    {
+      label: '`div$` (`@control.ts/min`)',
+      scenario: 'div$ (@control.ts/min)',
+      columns: [
+        { index: 1, field: 'rawBytes', name: 'Minified (B)' },
+        { index: 2, field: 'gzipBytes', name: 'Gzipped (B)' },
+        { index: 3, field: 'budgetGzip', name: 'Budget (B)' },
+      ],
+    },
+    {
+      label: '`button$ + Signal` (`@control.ts/signals`)',
+      scenario: 'button$ + Signal (@control.ts/signals)',
+      columns: [
+        { index: 1, field: 'rawBytes', name: 'Minified (B)' },
+        { index: 2, field: 'gzipBytes', name: 'Gzipped (B)' },
+        { index: 3, field: 'budgetGzip', name: 'Budget (B)' },
+      ],
+    },
+  ]);
+
+  if (driftErrors.length > 0) {
+    console.error('Bundle-size documentation drift detected:');
+    for (const error of driftErrors) {
+      console.error(`  - ${error}`);
+    }
+    return false;
+  }
+
+  console.log(
+    'Bundle-size documentation sync check passed (README.md, docs/getting-started.md, docs/benchmarks-and-size.md).',
+  );
+  return true;
+}
+
+if (!verifyDocsSync(results)) {
+  failed = true;
 }
 
 if (failed) {
