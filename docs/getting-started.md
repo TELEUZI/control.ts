@@ -6,9 +6,9 @@
 
 | Layer                       | Package / API                                    | Measured Gzipped Size | Choose When                                                                           |
 | --------------------------- | ------------------------------------------------ | --------------------: | ------------------------------------------------------------------------------------- |
-| **Plain DOM factories**     | `@control.ts/min` (`div()`, `a()`, `input()`)    |               `552 B` | Static markup, zero lifecycle or subscription tracking needed                         |
-| **Managed `BaseComponent`** | `@control.ts/min` (`div$()`, `button$()`)        |             `1,901 B` | Managed parent/child ownership, `subscribe()` / `destroy()` cleanup, DnD              |
-| **Reactive Signals**        | `@control.ts/signals` (`button$()` + `$` / `$$`) |             `3,988 B` | Fine-grained reactive text, styles, attributes, conditional branches, `syncKeyedList` |
+| **Plain DOM factories**     | `@control.ts/min` (`div()`, `a()`, `input()`)    |               `538 B` | Static markup, zero lifecycle or subscription tracking needed                         |
+| **Managed `BaseComponent`** | `@control.ts/min` (`div$()`, `button$()`)        |             `2,202 B` | Managed parent/child ownership, `subscribe()` / `destroy()` cleanup, DnD              |
+| **Reactive Signals**        | `@control.ts/signals` (`button$()` + `$` / `$$`) |             `4,287 B` | Fine-grained reactive text, styles, attributes, conditional branches, `syncKeyedList` |
 
 ## 1. Plain DOM Factories (`@control.ts/min`)
 

@@ -56,9 +56,12 @@ try {
 
   writeFileSync(
     path.join(tmpDir, 'ambient.d.ts'),
-    ["declare module '@control.ts/control/dnd/dnd.css';", "declare module '@control.ts/min/dnd/dnd.css';", ''].join(
-      '\n',
-    ),
+    [
+      "declare module '@control.ts/control/dnd/dnd.css';",
+      "declare module '@control.ts/min/dnd/dnd.css';",
+      "declare module '@control.ts/signals/dnd/dnd.css';",
+      '',
+    ].join('\n'),
     'utf8',
   );
 
@@ -82,6 +85,7 @@ try {
         '@control.ts/min/dnd': [relFromTmp('packages/min/dist/dnd/index.d.ts')],
         '@control.ts/min/*': [relFromTmp('packages/min/dist/*.d.ts')],
         '@control.ts/signals': [relFromTmp('packages/signals/dist/index.d.ts')],
+        '@control.ts/signals/dnd': [relFromTmp('packages/signals/dist/dnd/index.d.ts')],
         '@control.ts/signals/*': [relFromTmp('packages/signals/dist/*.d.ts')],
       },
     },

@@ -1,4 +1,5 @@
 import { applyStyle as applyNodeStyle, type AriaAndDataAttributes, type StyleProps } from './dom-props';
+import { findControlByNode, registerControl } from './utils/control-registry';
 
 export type { AriaAndDataAttributes, AttributeValue, StyleProps } from './dom-props';
 
@@ -30,18 +31,24 @@ export type Props<T extends HTMLElement = HTMLElement> = Partial<
     style?: StyleProps;
   };
 
+function isCapture(options?: AddEventListenerOptions | boolean): boolean {
+  return typeof options === 'boolean' ? options : Boolean(options?.capture);
+}
+
+function removeItem<T>(list: T[] | undefined, item: T): void {
+  if (!list) return;
+  const index = list.indexOf(item);
+  if (index !== -1) list.splice(index, 1);
+}
+
 export abstract class Control<T extends HTMLElement = HTMLElement> {
   /** @internal Look up an existing wrapper during a mount transfer. */
   public static findByNode(root: Control, node: HTMLElement): Control | undefined {
-    let control: Control | undefined = root;
-    while (control && control.node !== node) {
-      control = control.children.find((child) => child.node.contains(node));
-    }
-    return control;
+    return findControlByNode(root, node);
   }
 
-  private static isCapture(options?: AddEventListenerOptions | boolean): boolean {
-    return typeof options === 'boolean' ? options : Boolean(options?.capture);
+  constructor() {
+    registerControl(this);
   }
 
   protected abstract _node: T;
@@ -143,20 +150,16 @@ export abstract class Control<T extends HTMLElement = HTMLElement> {
     callback: EventListenerOrEventListenerObject,
     options?: AddEventListenerOptions | boolean,
   ): Unsubscribe {
-    const capture = Control.isCapture(options);
-    const isOnce = typeof options === 'object' && options !== null && Boolean(options.once);
+    const capture = isCapture(options);
+    const isOnce = typeof options === 'object' && Boolean(options?.once);
 
     let active = true;
     const cleanup: Unsubscribe = () => {
       if (!active) return;
       active = false;
       target.removeEventListener(event, actualListener, options);
-      const subIndex = this.subscriptions.indexOf(cleanup);
-      if (subIndex !== -1) this.subscriptions.splice(subIndex, 1);
-      if (this.eventCleanups) {
-        const recIndex = this.eventCleanups.indexOf(record);
-        if (recIndex !== -1) this.eventCleanups.splice(recIndex, 1);
-      }
+      removeItem(this.subscriptions, cleanup);
+      removeItem(this.eventCleanups, record);
     };
 
     const actualListener: EventListenerOrEventListenerObject = isOnce
@@ -242,7 +245,7 @@ export abstract class Control<T extends HTMLElement = HTMLElement> {
     callback: EventListenerOrEventListenerObject,
     options?: AddEventListenerOptions | boolean,
   ): void {
-    const capture = Control.isCapture(options);
+    const capture = isCapture(options);
     const matching = this.eventCleanups?.filter(
       (record) =>
         record.target === this._node &&
@@ -250,10 +253,8 @@ export abstract class Control<T extends HTMLElement = HTMLElement> {
         record.callback === callback &&
         record.capture === capture,
     );
-    if (matching && matching.length > 0) {
-      for (const record of matching) {
-        record.cleanup();
-      }
+    if (matching?.length) {
+      for (const record of matching) record.cleanup();
       return;
     }
     this._node.removeEventListener(event, callback, options);

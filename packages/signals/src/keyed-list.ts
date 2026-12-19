@@ -40,9 +40,7 @@ export function syncKeyedList<T, K, C extends AnyBaseComponent = BaseComponent>(
       ownedMap.delete(oldKey);
       if (!oldComp) continue;
       if (disposeRemoved) {
-        if (pool === ownedMap) {
-          pool.delete(oldKey);
-        }
+        pool.delete(oldKey);
         oldComp.destroy();
       } else if (oldComp.parent === container) {
         oldComp.remove();

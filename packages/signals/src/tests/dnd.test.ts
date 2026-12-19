@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  attachDraggable as attachDraggableFromSubpath,
+  attachDropZone as attachDropZoneFromSubpath,
+  makeDraggable as makeDraggableFromSubpath,
+  makeDropZone as makeDropZoneFromSubpath,
+} from '../dnd';
+import {
   $,
   $$,
   attachDraggable,
@@ -54,6 +60,29 @@ describe('DnD with reactive Signals', () => {
     zoneTitle.value = 'Done';
     expect(card.node.textContent).toBe('Updated After Drop');
     expect(target.node.getAttribute('data-title')).toBe('Done');
+  });
+
+  it('re-exports DnD helpers from the ../dnd subpath entry', () => {
+    expect(attachDraggableFromSubpath).toBe(attachDraggable);
+    expect(attachDropZoneFromSubpath).toBe(attachDropZone);
+    expect(makeDraggableFromSubpath).toBe(makeDraggable);
+    expect(makeDropZoneFromSubpath).toBe(makeDropZone);
+
+    const card = div$({ txt: 'Subpath card' });
+    const zone = div$({});
+    const dragCtrl = attachDraggableFromSubpath(card, {});
+    const zoneCtrl = attachDropZoneFromSubpath(zone, {});
+
+    expect(dragCtrl.isDraggableEnabled()).toBe(true);
+    expect(dragCtrl.component).toBe(card);
+    expect(zoneCtrl.component).toBe(zone);
+    expect(typeof dragCtrl.detach).toBe('function');
+    expect(typeof zoneCtrl.detach).toBe('function');
+
+    dragCtrl.detach();
+    zoneCtrl.detach();
+    card.destroy();
+    zone.destroy();
   });
 });
 

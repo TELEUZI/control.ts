@@ -28,7 +28,7 @@
     "eslint": "^10.4.1",
     "jsdom": "^29.1.1",
     "typescript": "^6.0.3",
-    "vite": "^8.0.16",
+    "vite": "^8.1.7",
     "vitest": "^4.1.8"
   },
   "exports": {
@@ -86,12 +86,20 @@
       "types": "./dist/svg.d.ts",
       "require": "./dist/svg.js",
       "import": "./dist/svg.mjs"
-    }
+    },
+    "./dnd": {
+      "types": "./dist/dnd/index.d.ts",
+      "require": "./dist/dnd.js",
+      "import": "./dist/dnd.mjs"
+    },
+    "./dnd/dnd.css": "./dist/dnd/dnd.css"
   },
   "main": "./dist/index.js",
   "module": "./dist/index.mjs",
   "types": "./dist/index.d.ts",
-  "sideEffects": false,
+  "sideEffects": [
+    "./dist/dnd/dnd.css"
+  ],
   "license": "MIT",
   "files": [
     "dist/**"
