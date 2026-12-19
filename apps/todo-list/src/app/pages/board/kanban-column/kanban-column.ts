@@ -1,104 +1,77 @@
 import { AddTaskForm } from '@components/add-task-form/add-task-form';
 import { createTaskCard } from '@components/task-card/task-card';
-import type { DropZoneComponent } from '@control.ts/signals';
-import { $, $$, BaseComponent, createDropZone, div$, span$ } from '@control.ts/signals';
-import type { ColumnDef, Task } from '@interfaces/task.interface';
+import type { DropZoneController, ReadonlySignal } from '@control.ts/signals';
+import { $$, attachDropZone, BaseComponent, button$, div$, span$, syncKeyedList } from '@control.ts/signals';
+import type { ColumnDef, ColumnId, Task } from '@interfaces/task.interface';
 
 import styles from './kanban-column.module.scss';
 
 interface Props {
   def: ColumnDef;
-  initialTasks: Task[];
-  onChange: () => void;
+  tasks: ReadonlySignal<Task[]>;
+  cardPool: Map<string, BaseComponent>;
+  onDropTask: (taskId: string, targetColumnId: ColumnId, index: number) => void;
+  onAddTask: (task: Task) => void;
+  onSortByPriority?: (columnId: ColumnId) => void;
 }
 
 class KanbanColumnComponent extends BaseComponent {
-  public readonly dropZone: DropZoneComponent;
+  public readonly cardsContainer: BaseComponent;
+  public readonly dropZone: DropZoneController;
 
-  // Initialized as class field — evaluated after super() so the lazy
-  // computed $$(() => ...) in the constructor args is safe because it
-  // only reads this.count when its value is first subscribed to.
-  private readonly count = $(0);
+  constructor({ def, tasks, cardPool, onDropTask, onAddTask, onSortByPriority }: Props) {
+    const cardsContainer = div$({ className: styles.cards, 'data-column-id': def.id });
 
-  constructor({ def, initialTasks, onChange }: Props) {
-    // Build the drop zone before super() so we can close over it
-    const dropZone = createDropZone(
-      { tag: 'div', className: styles.cards },
-      {
-        orientation: 'vertical',
-        onDragOver: () => dropZone.node.classList.add('drop-zone-active'),
-        onDragLeave: () => dropZone.node.classList.remove('drop-zone-active'),
-        onDrop: () => {
-          dropZone.node.classList.remove('drop-zone-active');
-          requestAnimationFrame(() => {
-            this.count.value = dropZone.children.length;
-            onChange();
-          });
-        },
-      },
-    );
-
-    const addForm = AddTaskForm({
-      columnId: def.id,
-      onAdd: (task) => {
-        const card = createTaskCard(task, () => {
-          requestAnimationFrame(() => {
-            this.count.value = dropZone.children.length;
-            onChange();
-          });
-        });
-        dropZone.append(card);
-
-        // Animate in
-        card.node.style.opacity = '0';
-        card.node.style.transform = 'translateY(-8px)';
-        requestAnimationFrame(() => {
-          card.node.style.transition = 'opacity 200ms ease, transform 200ms ease';
-          card.node.style.opacity = '1';
-          card.node.style.transform = '';
-          setTimeout(() => {
-            card.node.style.transition = '';
-          }, 220);
-        });
-
-        this.count.value = dropZone.children.length;
-        onChange();
+    const dropZone = attachDropZone(cardsContainer, {
+      orientation: 'vertical',
+      onDragOver: () => cardsContainer.node.classList.add('drop-zone-active'),
+      onDragLeave: () => cardsContainer.node.classList.remove('drop-zone-active'),
+      onDrop: (draggable, _zone, index) => {
+        cardsContainer.node.classList.remove('drop-zone-active');
+        const taskId = draggable.node.dataset['taskId'];
+        if (taskId) {
+          onDropTask(taskId, def.id, index);
+        }
       },
     });
 
-    // ── Call super() — children are built here. ──────────────────────
-    // The computed $$(() => ...) is lazy: it only reads this.count after
-    // super() returns and field initializers have run, so no undefined access.
+    const addForm = AddTaskForm({
+      columnId: def.id,
+      onAdd: (task) => onAddTask(task),
+    });
+
     super({ className: styles.column, style: { borderTop: `3px solid ${def.accentColor}` } });
+    this.cardsContainer = cardsContainer;
+    this.dropZone = dropZone;
+
     this.appendChildren([
       div$(
         { className: styles.header },
         span$({ className: styles.dot, style: { background: def.accentColor } }),
         span$({ className: styles.title, txt: def.title }),
-        span$({ className: styles.count, textContent: $$(() => String(this.count.value)) }),
+        onSortByPriority
+          ? button$({
+              type: 'button',
+              className: styles.count,
+              txt: '↕',
+              title: 'Sort by priority',
+              'aria-label': `Sort ${def.title} by priority`,
+              onclick: () => onSortByPriority(def.id),
+            })
+          : null,
+        span$({ className: styles.count, textContent: $$(() => String(tasks.value.length)) }),
       ),
-      dropZone,
+      cardsContainer,
       div$({ className: styles.formWrapper }, addForm),
     ]);
 
-    this.dropZone = dropZone;
-
-    // Now that super() has returned, count field is initialized — seed it.
-    this.count.value = initialTasks.length;
-
-    for (const task of initialTasks) {
-      const card = createTaskCard(task, () => {
-        requestAnimationFrame(() => {
-          this.count.value = dropZone.children.length;
-          onChange();
-        });
-      });
-      dropZone.append(card);
-    }
-  }
-
-  public syncCount(): void {
-    this.count.value = this.dropZone.children.length;
+    syncKeyedList(cardsContainer, {
+      items: tasks,
+      key: (task) => task.id,
+      render: (task) => createTaskCard(task),
+      pool: cardPool,
+      disposeRemoved: false,
+    });
   }
 }
 

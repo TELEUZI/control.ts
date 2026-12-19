@@ -1,48 +1,16 @@
-import { $, $$, BaseComponent, div$, h1$, p$, span$ } from '@control.ts/signals';
+import { $$, BaseComponent, div$, h1$, p$, span$, syncKeyedList } from '@control.ts/signals';
 
-import { COLUMN_DEFS, SEED_TASKS } from '../../../data';
 import styles from './board.module.scss';
-import type { KanbanColumnComponent } from './kanban-column/kanban-column';
+import { BoardStore } from './board-store';
 import { KanbanColumn } from './kanban-column/kanban-column';
 
-class BoardPageComponent extends BaseComponent {
-  constructor() {
-    // Build columns before super() so we can close over the array
-    const columnDefs = COLUMN_DEFS;
-    const columns: KanbanColumnComponent[] = [];
+export class BoardPageComponent extends BaseComponent {
+  public readonly store: BoardStore;
 
+  constructor(store: BoardStore = new BoardStore()) {
     const board = div$({ className: styles.board });
+    const cardPool = new Map<string, BaseComponent>();
 
-    for (const def of columnDefs) {
-      const initialTasks = SEED_TASKS.filter((t) => t.columnId === def.id);
-      // defer onChange — will reference this.totalCount/doneCount lazily
-      const col = KanbanColumn({
-        def,
-        initialTasks,
-        onChange: () => syncStats(),
-      });
-      columns.push(col);
-      board.append(col);
-    }
-
-    // Local sync function — reads columns array; called lazily after construction
-    const totalCount = $(0);
-    const doneCount = $(0);
-
-    const syncStats = () => {
-      let total = 0;
-      let done = 0;
-      for (const [i, col] of columns.entries()) {
-        const len = col.dropZone.children.length;
-        col.syncCount();
-        total += len;
-        if (i === 2) done = len; // "Done" is third column
-      }
-      totalCount.value = total;
-      doneCount.value = done;
-    };
-
-    // ── super() — all children here ───────────────────────────────
     super(
       { className: styles.page },
       // Header
@@ -54,18 +22,18 @@ class BoardPageComponent extends BaseComponent {
           div$(
             {},
             h1$({ className: styles.appTitle, txt: 'Kanban Board' }),
-            p$({ className: styles.appSubtitle, txt: 'Powered by @control.ts/min drag-and-drop' }),
+            p$({ className: styles.appSubtitle, txt: 'Powered by @control.ts/signals drag-and-drop' }),
           ),
           div$(
             { className: styles.stats },
             div$(
               { className: styles.statItem },
-              span$({ className: styles.statValue, textContent: $$(() => String(totalCount.value)) }),
+              span$({ className: styles.statValue, textContent: $$(() => String(store.totalCount.value)) }),
               span$({ className: styles.statLabel, txt: 'Total' }),
             ),
             div$(
               { className: styles.statItem },
-              span$({ className: styles.statValue, textContent: $$(() => String(doneCount.value)) }),
+              span$({ className: styles.statValue, textContent: $$(() => String(store.doneCount.value)) }),
               span$({ className: styles.statLabel, txt: 'Done' }),
             ),
           ),
@@ -90,7 +58,10 @@ class BoardPageComponent extends BaseComponent {
             div$({
               className: styles.progressFill,
               style: $$(() => ({
-                width: totalCount.value > 0 ? `${Math.round((doneCount.value / totalCount.value) * 100)}%` : '0%',
+                width:
+                  store.totalCount.value > 0
+                    ? `${Math.round((store.doneCount.value / store.totalCount.value) * 100)}%`
+                    : '0%',
               })),
             }),
           ),
@@ -99,9 +70,30 @@ class BoardPageComponent extends BaseComponent {
       ),
     );
 
-    // Seed initial stats
-    syncStats();
+    this.store = store;
+
+    this.subscribe(() => {
+      for (const card of cardPool.values()) {
+        card.destroy();
+      }
+      cardPool.clear();
+    });
+
+    syncKeyedList(board, {
+      items: store.columns,
+      key: (def) => def.id,
+      render: (def) =>
+        KanbanColumn({
+          def,
+          tasks: store.getColumnTasks(def.id),
+          cardPool,
+          onDropTask: (taskId, colId, index) => store.moveTask(taskId, colId, index),
+          onAddTask: (task) => store.addTask(task),
+          onSortByPriority: (colId) => store.sortColumnByPriority(colId),
+        }),
+    });
   }
 }
 
-export const BoardPage = () => new BoardPageComponent();
+export const BoardPage = (store?: BoardStore) => new BoardPageComponent(store);
+export { BoardStore };

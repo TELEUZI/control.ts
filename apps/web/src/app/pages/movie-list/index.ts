@@ -2,7 +2,7 @@ import { Button } from '@components/button/button';
 import { Loader } from '@components/loader/loader';
 import { ModalWindow } from '@components/modal/modal-window';
 import type { Signal } from '@control.ts/signals';
-import { $, $$, BaseComponent, div, div$, effect, input } from '@control.ts/signals';
+import { $, $$, BaseComponent, div, div$, effect, input, syncKeyedList, untracked } from '@control.ts/signals';
 import type { MovieWithFavorite } from '@interfaces/movie.interface';
 import type { PaginationOptions } from '@interfaces/pagination.interface';
 import type { MovieService } from '@services/movie.service';
@@ -11,7 +11,7 @@ import { MovieCard } from './movie-card';
 import { MovieInfo } from './movie-info';
 import styles from './styles.module.scss';
 
-class MovieListPageComponent extends BaseComponent {
+export class MovieListPageComponent extends BaseComponent {
   private readonly isLoading = $(false);
   private readonly paginationOptions: PaginationOptions = {
     page: 1,
@@ -21,70 +21,88 @@ class MovieListPageComponent extends BaseComponent {
 
   private readonly favoriteOnly = $(false);
   private readonly movies: Signal<MovieWithFavorite[]> = $([]);
+  private requestId = 0;
+  private destroyed = false;
 
   constructor(private readonly movieService: MovieService) {
     super({ className: styles.movieListPage });
-    effect(() => {
-      this.paginationOptions.page = 1;
-      this.movies.value = [];
-      this.loadMovies(this.favoriteOnly.value);
+
+    this.subscribe(() => {
+      this.destroyed = true;
+      this.requestId++;
+    });
+
+    this.subscribe(
+      effect(() => {
+        const favoriteOnly = this.favoriteOnly.value;
+        untracked(() => {
+          this.paginationOptions.page = 1;
+          this.movies.value = [];
+          this.hasMore.value = false;
+          void this.loadMovies(favoriteOnly, false);
+        });
+      }),
+    );
+
+    const favoriteCheckbox = input({
+      type: 'checkbox',
+      onchange: () => {
+        this.favoriteOnly.value = favoriteCheckbox.checked;
+      },
+    });
+
+    const movieList = div$({
+      className: $$(() => (this.movies.value.length > 0 ? styles.movieList : `${styles.movieList} hidden`)),
+    });
+
+    syncKeyedList(movieList, {
+      items: this.movies,
+      key: (movie) => movie.kinopoiskId,
+      render: (movie) =>
+        MovieCard({
+          movie,
+          onClick: () => {
+            this.showMovieModal(movie);
+          },
+        }),
     });
 
     this.appendChildren([
       div(
         { className: styles.titleContainer },
         div({ className: styles.title, txt: 'Movies' }),
-        div(
-          { className: styles.favoriteSwitcher },
-          div({ txt: 'Favorite only' }),
-          input({
-            type: 'checkbox',
-            onchange: () => {
-              this.favoriteOnly.value = !this.favoriteOnly.value;
-              this.paginationOptions.page = 1;
-              this.movies.value = [];
-              this.loadMovies(this.favoriteOnly.value);
-            },
-          }),
-        ),
+        div({ className: styles.favoriteSwitcher }, div({ txt: 'Favorite only' }), favoriteCheckbox),
       ),
+      movieList,
+      Loader(this.isLoading),
       $$(() =>
-        this.movies.value.length > 0
-          ? div$(
-              { className: styles.movieList },
-              ...this.movies.value.map((movie) =>
-                MovieCard({
-                  movie,
-                  onClick: () => {
-                    this.showMovieModal(movie);
-                  },
-                }),
-              ),
-            )
-          : null,
-      ),
-      $$(() => (this.isLoading ? Loader(this.isLoading) : null)),
-      $$(() =>
-        this.hasMore
+        this.hasMore.value
           ? Button({
               txt: 'Load more',
               onClick: () => {
+                if (this.isLoading.value || !this.hasMore.value) return;
                 this.paginationOptions.page++;
-                this.loadMovies(this.favoriteOnly.value);
+                void this.loadMovies(this.favoriteOnly.value, true);
               },
-              className: $$(() => (this.hasMore.value ? '' : 'hidden')),
             })
           : null,
       ),
     ]);
   }
 
-  public async loadMovies(favoriteOnly: boolean) {
+  public async loadMovies(favoriteOnly: boolean, append = false): Promise<void> {
+    const currentRequestId = ++this.requestId;
     this.isLoading.value = true;
-    const { data: movies, hasMore } = await this.movieService.getMovies(this.paginationOptions, favoriteOnly);
-    this.isLoading.value = false;
-    this.movies.value = [...this.movies.value, ...movies];
-    this.hasMore.value = hasMore;
+    try {
+      const { data: movies, hasMore } = await this.movieService.getMovies({ ...this.paginationOptions }, favoriteOnly);
+      if (currentRequestId !== this.requestId || this.destroyed) return;
+      this.movies.value = append ? [...this.movies.value, ...movies] : movies;
+      this.hasMore.value = hasMore;
+    } finally {
+      if (currentRequestId === this.requestId && !this.destroyed) {
+        this.isLoading.value = false;
+      }
+    }
   }
 
   public showMovieModal(movie: MovieWithFavorite) {
