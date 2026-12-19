@@ -1,10 +1,19 @@
 import type { AnyBaseComponent } from '../base-component';
-import type { DraggableComponent } from './draggable';
-import type { DropZoneComponent } from './drop-zone';
+
+export interface DropZoneTarget {
+  readonly node: HTMLElement;
+  readonly children: readonly AnyBaseComponent[];
+  readonly component: AnyBaseComponent;
+  canAccept(draggable: AnyBaseComponent): boolean;
+  showDropIndicator(index: number): void;
+  hideDropIndicator(): void;
+  handleDrop(draggable: AnyBaseComponent, index: number): void;
+  getOrientation(): 'vertical' | 'horizontal';
+}
 
 export interface DragEventData {
-  draggable: DraggableComponent;
-  dropZone: DropZoneComponent | null;
+  draggable: AnyBaseComponent;
+  dropZone: DropZoneTarget | null;
   originalParent: AnyBaseComponent;
   mouseX: number;
   mouseY: number;
@@ -13,8 +22,8 @@ export interface DragEventData {
 export class DragDropManager {
   private static instance: DragDropManager;
   private currentDrag: DragEventData | null = null;
-  private dropZones = new Set<DropZoneComponent>();
-  private activeDropZone: DropZoneComponent | null = null;
+  private dropZones = new Set<DropZoneTarget>();
+  private activeDropZone: DropZoneTarget | null = null;
   private stopPresentation?: () => void;
 
   private constructor() {}
@@ -32,13 +41,25 @@ export class DragDropManager {
     manager?.clearDrag();
   }
 
-  public registerDropZone(zone: DropZoneComponent): void {
+  public registerDropZone(zone: DropZoneTarget): void {
     this.dropZones.add(zone);
   }
 
-  public unregisterDropZone(zone: DropZoneComponent): void {
+  public unregisterDropZone(zone: DropZoneTarget): void {
     this.dropZones.delete(zone);
     if (this.activeDropZone === zone) this.clearActiveZone();
+  }
+
+  public getDropZones(): DropZoneTarget[] {
+    return [...this.dropZones];
+  }
+
+  public findDropZoneForComponent(component: AnyBaseComponent | null): DropZoneTarget | null {
+    if (!component) return null;
+    for (const zone of this.dropZones) {
+      if (zone.component === component) return zone;
+    }
+    return null;
   }
 
   public startDrag(data: DragEventData, stopPresentation?: () => void): void {
@@ -76,6 +97,36 @@ export class DragDropManager {
     }
   }
 
+  public previewDropAt(zone: DropZoneTarget, targetIndex: number): boolean {
+    const drag = this.currentDrag;
+    if (!drag || !this.acceptsDrop(zone, drag)) return false;
+
+    if (zone !== this.activeDropZone) {
+      this.clearActiveZone();
+      if (this.currentDrag !== drag || !this.acceptsDrop(zone, drag)) return false;
+      this.activeDropZone = zone;
+      this.activeDropZone.node.classList.add('drop-zone-active');
+    }
+
+    const dropIndex = this.getDropBoundaryForIndex(zone, targetIndex);
+    zone.showDropIndicator(dropIndex);
+    return true;
+  }
+
+  public commitDropAt(zone: DropZoneTarget, targetIndex: number): boolean {
+    const drag = this.currentDrag;
+    if (!drag) return false;
+
+    try {
+      if (!this.acceptsDrop(zone, drag)) return false;
+
+      zone.handleDrop(drag.draggable, this.getDropBoundaryForIndex(zone, targetIndex));
+      return true;
+    } finally {
+      if (this.currentDrag === drag) this.clearDrag();
+    }
+  }
+
   public endDrag(position?: Pick<DragEventData, 'mouseX' | 'mouseY'>): boolean {
     const drag = this.currentDrag;
     if (!drag) return false;
@@ -92,7 +143,7 @@ export class DragDropManager {
     }
   }
 
-  public cancelDrag(draggable: DraggableComponent): void {
+  public cancelDrag(draggable: AnyBaseComponent): void {
     if (this.currentDrag?.draggable === draggable) this.clearDrag();
   }
 
@@ -100,11 +151,11 @@ export class DragDropManager {
     return this.currentDrag;
   }
 
-  private acceptsDrop(zone: DropZoneComponent | null, drag: DragEventData): zone is DropZoneComponent {
+  private acceptsDrop(zone: DropZoneTarget | null, drag: DragEventData): zone is DropZoneTarget {
     return !!zone && zone.canAccept(drag.draggable) && this.currentDrag === drag && this.dropZones.has(zone);
   }
 
-  private findDropZoneAtPoint(x: number, y: number): DropZoneComponent | null {
+  private findDropZoneAtPoint(x: number, y: number): DropZoneTarget | null {
     for (let current = document.elementFromPoint?.(x, y); current; current = current.parentElement) {
       for (const zone of this.dropZones) {
         if (zone.node === current) return zone;
@@ -113,7 +164,7 @@ export class DragDropManager {
     return null;
   }
 
-  private calculateDropIndex(zone: DropZoneComponent, mouseX: number, mouseY: number): number {
+  private calculateDropIndex(zone: DropZoneTarget, mouseX: number, mouseY: number): number {
     const draggingElement = this.currentDrag?.draggable;
     const children = zone.children.filter((child) => child !== draggingElement);
     const vertical = zone.getOrientation() === 'vertical';
@@ -128,11 +179,14 @@ export class DragDropManager {
     return children.length;
   }
 
-  private getDropBoundary(zone: DropZoneComponent, mouseX: number, mouseY: number): number {
-    const index = this.calculateDropIndex(zone, mouseX, mouseY);
+  private getDropBoundary(zone: DropZoneTarget, mouseX: number, mouseY: number): number {
+    return this.getDropBoundaryForIndex(zone, this.calculateDropIndex(zone, mouseX, mouseY));
+  }
+
+  private getDropBoundaryForIndex(zone: DropZoneTarget, index: number): number {
     const draggable = this.currentDrag?.draggable;
     const sourceIndex = draggable ? zone.children.indexOf(draggable) : -1;
-    // DropZoneComponent expects a boundary in the list as it is currently displayed.
+    // Drop zones expect a boundary in the list as it is currently displayed.
     return sourceIndex >= 0 && sourceIndex <= index ? index + 1 : index;
   }
 

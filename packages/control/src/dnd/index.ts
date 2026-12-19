@@ -1,12 +1,12 @@
 import type { AnyBaseComponent } from '../base-component';
 import type { Props } from '../control';
 import type { DraggableOptions } from './draggable';
-import { DraggableComponent } from './draggable';
+import { attachDraggable, DraggableComponent } from './draggable';
 import type { DropZoneOptions } from './drop-zone';
-import { DropZoneComponent } from './drop-zone';
+import { attachDropZone, DropZoneComponent } from './drop-zone';
 
 /**
- * Convert a regular BaseComponent to a draggable component.
+ * Attach draggable behavior to an existing BaseComponent without replacing its node or instance.
  * Works with components from both `@control.ts/min` and `@control.ts/signals`.
  *
  * @param component - The component to make draggable
@@ -14,49 +14,12 @@ import { DropZoneComponent } from './drop-zone';
  * @returns The same component with draggable functionality
  */
 export function makeDraggable<T extends AnyBaseComponent>(component: T, options: DraggableOptions = {}): T {
-  // Store original properties
-  const originalNode = component.node;
-  const originalParent = component.parent;
-  const originalChildren = [...component.children];
-
-  // Create a draggable component with the same base props
-  const draggableProps: Props = {
-    tag: originalNode.tagName.toLowerCase() as keyof HTMLElementTagNameMap,
-  };
-
-  // Copy attributes
-  for (let i = 0; i < originalNode.attributes.length; i++) {
-    const attr = originalNode.attributes[i];
-    if (!attr) {
-      continue;
-    }
-    (draggableProps as Record<string, unknown>)[attr.name] = attr.value;
-  }
-
-  const draggable = new DraggableComponent(draggableProps, options);
-
-  // Copy children
-  for (const child of originalChildren) {
-    draggable.append(child);
-  }
-
-  // Replace in parent
-  if (originalParent) {
-    const index = originalParent.children.indexOf(component);
-    if (index !== -1) {
-      originalParent.children[index] = draggable;
-      draggable.parent = originalParent;
-    }
-  }
-
-  // Replace in DOM
-  originalNode.replaceWith(draggable.node);
-
-  return draggable as unknown as T;
+  attachDraggable(component, options);
+  return component;
 }
 
 /**
- * Convert a regular BaseComponent to a drop zone component.
+ * Attach drop zone behavior to an existing BaseComponent without replacing its node or instance.
  * Works with components from both `@control.ts/min` and `@control.ts/signals`.
  *
  * @param component - The component to make a drop zone
@@ -64,45 +27,8 @@ export function makeDraggable<T extends AnyBaseComponent>(component: T, options:
  * @returns The same component with drop zone functionality
  */
 export function makeDropZone<T extends AnyBaseComponent>(component: T, options: DropZoneOptions = {}): T {
-  // Store original properties
-  const originalNode = component.node;
-  const originalParent = component.parent;
-  const originalChildren = [...component.children];
-
-  // Create a drop zone component with the same base props
-  const dropZoneProps: Props = {
-    tag: originalNode.tagName.toLowerCase() as keyof HTMLElementTagNameMap,
-  };
-
-  // Copy attributes
-  for (let i = 0; i < originalNode.attributes.length; i++) {
-    const attr = originalNode.attributes[i];
-    if (!attr) {
-      continue;
-    }
-    (dropZoneProps as Record<string, unknown>)[attr.name] = attr.value;
-  }
-
-  const dropZone = new DropZoneComponent(dropZoneProps, options);
-
-  // Copy children
-  for (const child of originalChildren) {
-    dropZone.append(child);
-  }
-
-  // Replace in parent
-  if (originalParent) {
-    const index = originalParent.children.indexOf(component);
-    if (index !== -1) {
-      originalParent.children[index] = dropZone;
-      dropZone.parent = originalParent;
-    }
-  }
-
-  // Replace in DOM
-  originalNode.replaceWith(dropZone.node);
-
-  return dropZone as unknown as T;
+  attachDropZone(component, options);
+  return component;
 }
 
 /**
@@ -140,9 +66,9 @@ export function createDropZone<T extends HTMLElement = HTMLElement>(
 }
 
 // Export all DND classes and types
-export type { DragEventData } from './drag-drop-manager';
+export type { DragEventData, DropZoneTarget } from './drag-drop-manager';
 export { DragDropManager } from './drag-drop-manager';
-export type { DraggableOptions } from './draggable';
-export { DraggableComponent } from './draggable';
-export type { DropZoneOptions } from './drop-zone';
-export { DropZoneComponent } from './drop-zone';
+export type { DraggableController, DraggableOptions } from './draggable';
+export { attachDraggable, DraggableComponent } from './draggable';
+export type { DropZoneController, DropZoneOptions } from './drop-zone';
+export { attachDropZone, DropZoneComponent } from './drop-zone';

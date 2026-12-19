@@ -1,7 +1,16 @@
 // DND is now provided by @control.ts/control.
 // Re-exported here for backwards compatibility.
-export type { DragEventData, DraggableOptions, DropZoneOptions } from '@control.ts/control';
+export type {
+  DragEventData,
+  DraggableController,
+  DraggableOptions,
+  DropZoneController,
+  DropZoneOptions,
+  DropZoneTarget,
+} from '@control.ts/control';
 export {
+  attachDraggable,
+  attachDropZone,
   createDraggable,
   createDropZone,
   DragDropManager,

@@ -1,6 +1,7 @@
 import type { AnyBaseComponent } from '../base-component';
 import { BaseComponent } from '../base-component';
 import type { Props } from '../control';
+import type { DropZoneTarget } from './drag-drop-manager';
 import { DragDropManager } from './drag-drop-manager';
 
 export interface DraggableOptions {
@@ -12,214 +13,510 @@ export interface DraggableOptions {
   disabled?: boolean;
 }
 
-export class DraggableComponent<T extends HTMLElement = HTMLElement> extends BaseComponent<T> {
-  private dragOptions: DraggableOptions;
-  private isDragging = false;
-  private dragGhost: HTMLElement | null = null;
-  private handleElement: HTMLElement | null = null;
-  private grabOffsetX = 0;
-  private grabOffsetY = 0;
+export interface DraggableController {
+  readonly component: AnyBaseComponent;
+  setDraggable(enabled: boolean): void;
+  isDraggableEnabled(): boolean;
+  refreshDragListeners(): void;
+  detach(): void;
+}
 
-  constructor(props: Props<T>, options: DraggableOptions, ...children: AnyBaseComponent[]) {
-    super(props, ...children);
-    this.dragOptions = { ...options };
-    this.setupDragListeners();
+const draggableControllers = new WeakMap<AnyBaseComponent, DraggableController>();
+
+function isEditableTarget(target: Element): boolean {
+  return (
+    (target instanceof HTMLElement && target.isContentEditable) ||
+    target.closest('[contenteditable]:not([contenteditable="false"])') !== null
+  );
+}
+
+function isInteractivePointerTarget(target: Element): boolean {
+  const tag = target.tagName;
+  if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'BUTTON') {
+    return true;
   }
+  if (target.closest('button')) return true;
+  return isEditableTarget(target);
+}
 
-  private setupDragListeners(): void {
-    // Use event delegation on the component itself
-    // This way it works even if handle is added later
-    this.node.addEventListener('mousedown', this.onMouseDownDelegate);
-
-    // Set cursor on the whole element or handle
-    if (!this.dragOptions.handle && !this.dragOptions.disabled) {
-      this.node.style.cursor = 'grab';
+function isKeyboardIgnoredTarget(target: Element, root: HTMLElement, handleSelector?: string): boolean {
+  if (target.closest('input, select, textarea') || isEditableTarget(target)) {
+    return true;
+  }
+  if (target !== root) {
+    const buttonOrLink = target.closest('button, a');
+    if (buttonOrLink && buttonOrLink !== root) {
+      const handle = handleSelector ? target.closest(handleSelector) : null;
+      if (!handle || !root.contains(handle)) {
+        return true;
+      }
     }
   }
+  return false;
+}
 
-  private onMouseDownDelegate = (e: MouseEvent): void => {
-    // Guard against starting a drag from an interactive form element or editable content
-    const target = e.target as HTMLElement;
-    if (
-      target.tagName === 'INPUT' ||
-      target.tagName === 'SELECT' ||
-      target.tagName === 'TEXTAREA' ||
-      target.tagName === 'BUTTON' ||
-      target.closest('button') ||
-      target.isContentEditable
-    ) {
+function restoreFocusIfNeeded(focused: Element | null, component: AnyBaseComponent): void {
+  const { ownerDocument } = component.node;
+  if (focused instanceof HTMLElement && focused !== ownerDocument.activeElement && component.node.contains(focused)) {
+    focused.focus({ preventScroll: true });
+  }
+}
+
+export function attachDraggable(component: AnyBaseComponent, options: DraggableOptions = {}): DraggableController {
+  draggableControllers.get(component)?.detach();
+
+  const dragOptions: DraggableOptions = { ...options };
+  let isDragging = false;
+  let isKeyboardDragging = false;
+  let detached = false;
+  let dragGhost: HTMLElement | null = null;
+  let handleElement: HTMLElement | null = null;
+  let grabOffsetX = 0;
+  let grabOffsetY = 0;
+  let keyboardZone: DropZoneTarget | null = null;
+  let keyboardIndex = 0;
+  let lastKeyboardTrigger: KeyboardEvent | null = null;
+
+  const applyCursor = (cursor: string): void => {
+    if (dragOptions.handle) {
+      const handle = component.node.querySelector(dragOptions.handle);
+      if (handle instanceof HTMLElement) {
+        handleElement = handle;
+        handleElement.style.cursor = cursor;
+      }
+    } else {
+      component.node.style.cursor = cursor;
+    }
+  };
+
+  const validatePointerTarget = (target: Element): boolean => {
+    if (isInteractivePointerTarget(target)) return false;
+
+    if (dragOptions.handle) {
+      const handle = target.closest(dragOptions.handle);
+      if (!(handle instanceof HTMLElement) || !component.node.contains(handle)) {
+        return false;
+      }
+      handleElement = handle;
+      handleElement.style.cursor = 'grab';
+    }
+
+    return true;
+  };
+
+  const clearDragPresentation = (): void => {
+    if (!isDragging) return;
+    isDragging = false;
+    isKeyboardDragging = false;
+    keyboardZone = null;
+    keyboardIndex = 0;
+    lastKeyboardTrigger = null;
+
+    if (handleElement) {
+      handleElement.style.cursor = dragOptions.disabled ? '' : 'grab';
+    } else if (!dragOptions.handle) {
+      component.node.style.cursor = dragOptions.disabled ? '' : 'grab';
+    }
+
+    dragGhost?.remove();
+    dragGhost = null;
+
+    if (dragOptions.dragClass) {
+      component.node.classList.remove(dragOptions.dragClass);
+    }
+
+    component.node.removeAttribute('aria-grabbed');
+
+    document.removeEventListener('mousemove', onMouseMove);
+    document.removeEventListener('mouseup', onMouseUp);
+    document.removeEventListener('touchmove', onTouchMove);
+    document.removeEventListener('touchend', onTouchEnd);
+    document.removeEventListener('touchcancel', onTouchCancel);
+    document.removeEventListener('keydown', onDocumentKeyDown);
+  };
+
+  const cancelActiveDrag = (): void => {
+    clearDragPresentation();
+    DragDropManager.getInstance().cancelDrag(component);
+    dragOptions.onDragEnd?.(component, false);
+  };
+
+  const updatePointerDrag = (clientX: number, clientY: number): void => {
+    if (dragGhost) {
+      dragGhost.style.left = `${clientX - grabOffsetX}px`;
+      dragGhost.style.top = `${clientY - grabOffsetY}px`;
+    }
+
+    const manager = DragDropManager.getInstance();
+    if (manager.getCurrentDrag()?.draggable === component) {
+      manager.updateDrag(clientX, clientY);
+    }
+  };
+
+  const finishPointerDrag = (clientX: number, clientY: number): void => {
+    clearDragPresentation();
+    const manager = DragDropManager.getInstance();
+    const success =
+      manager.getCurrentDrag()?.draggable === component && manager.endDrag({ mouseX: clientX, mouseY: clientY });
+    dragOptions.onDragEnd?.(component, success);
+  };
+
+  const handleKeyboardArrow = (
+    key: 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight',
+    manager: DragDropManager,
+  ): void => {
+    if (!keyboardZone) {
+      const compatibleZones = manager.getDropZones().filter((z) => z.canAccept(component));
+      const fallbackZone = compatibleZones[0];
+      if (!fallbackZone) return;
+      keyboardZone = fallbackZone;
+      keyboardIndex = 0;
+      manager.previewDropAt(keyboardZone, keyboardIndex);
       return;
     }
 
-    // Check if we should handle this mousedown
-    if (this.dragOptions.handle) {
-      // With handle: check if click is on handle or its children
-      const handle = this.node.querySelector(this.dragOptions.handle);
+    const vertical = keyboardZone.getOrientation() === 'vertical';
+    const isSameAxisPrev = vertical ? key === 'ArrowUp' : key === 'ArrowLeft';
+    const isSameAxisNext = vertical ? key === 'ArrowDown' : key === 'ArrowRight';
 
-      if (!handle || (!handle.contains(target) && handle !== target)) {
-        return; // Click was not on the handle
-      }
-
-      // Update handleElement reference
-      this.handleElement = handle as HTMLElement;
-      this.handleElement.style.cursor = 'grab';
+    if (isSameAxisPrev || isSameAxisNext) {
+      const otherChildrenCount = keyboardZone.children.filter((child) => child !== component).length;
+      const delta = isSameAxisPrev ? -1 : 1;
+      keyboardIndex = Math.max(0, Math.min(otherChildrenCount, keyboardIndex + delta));
+      manager.previewDropAt(keyboardZone, keyboardIndex);
+      return;
     }
 
-    // Prevent default and stop propagation before starting drag
+    const isCrossAxisPrev = vertical ? key === 'ArrowLeft' : key === 'ArrowUp';
+    const delta = isCrossAxisPrev ? -1 : 1;
+    const compatibleZones = manager.getDropZones().filter((z) => z.canAccept(component));
+    if (compatibleZones.length === 0) return;
+
+    const currentZoneIndex = compatibleZones.indexOf(keyboardZone);
+    const nextZoneIndex =
+      currentZoneIndex === -1 ? 0 : Math.max(0, Math.min(compatibleZones.length - 1, currentZoneIndex + delta));
+    const nextZone = compatibleZones[nextZoneIndex];
+    if (!nextZone) return;
+
+    const otherChildrenCount = nextZone.children.filter((child) => child !== component).length;
+    keyboardZone = nextZone;
+    keyboardIndex = Math.max(0, Math.min(otherChildrenCount, keyboardIndex));
+    manager.previewDropAt(keyboardZone, keyboardIndex);
+  };
+
+  const onDocumentKeyDown = (e: KeyboardEvent): void => {
+    if (!isDragging) return;
+    if (e === lastKeyboardTrigger) {
+      lastKeyboardTrigger = null;
+      return;
+    }
+    lastKeyboardTrigger = null;
+
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      cancelActiveDrag();
+      return;
+    }
+
+    if (!isKeyboardDragging) return;
+
+    const manager = DragDropManager.getInstance();
+
+    if (e.key === ' ' || e.key === 'Enter') {
+      e.preventDefault();
+      const zone = keyboardZone;
+      const targetIndex = keyboardIndex;
+      const focused = component.node.ownerDocument.activeElement;
+      clearDragPresentation();
+      const success = zone ? manager.commitDropAt(zone, targetIndex) : false;
+      restoreFocusIfNeeded(focused, component);
+      dragOptions.onDragEnd?.(component, success);
+      return;
+    }
+
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      e.preventDefault();
+      handleKeyboardArrow(e.key, manager);
+    }
+  };
+
+  const onMouseMove = (e: MouseEvent): void => {
+    if (!isDragging || isKeyboardDragging) return;
+    e.preventDefault();
+    updatePointerDrag(e.clientX, e.clientY);
+  };
+
+  const onMouseUp = (e: MouseEvent): void => {
+    if (!isDragging || isKeyboardDragging) return;
+    e.preventDefault();
+    finishPointerDrag(e.clientX, e.clientY);
+  };
+
+  const onTouchMove = (e: TouchEvent): void => {
+    if (!isDragging || isKeyboardDragging) return;
+    const touch = e.touches[0];
+    if (!touch) return;
+    e.preventDefault();
+    updatePointerDrag(touch.clientX, touch.clientY);
+  };
+
+  const onTouchEnd = (e: TouchEvent): void => {
+    if (!isDragging || isKeyboardDragging) return;
+    const touch = e.changedTouches[0];
+    if (!touch) return;
+    e.preventDefault();
+    finishPointerDrag(touch.clientX, touch.clientY);
+  };
+
+  const onTouchCancel = (): void => {
+    if (!isDragging || isKeyboardDragging) return;
+    cancelActiveDrag();
+  };
+
+  const startPointerDrag = (clientX: number, clientY: number, mode: 'mouse' | 'touch'): void => {
+    if (dragOptions.disabled || isDragging || detached) return;
+
+    isDragging = true;
+    isKeyboardDragging = false;
+
+    if (handleElement) {
+      handleElement.style.cursor = 'grabbing';
+    } else if (!dragOptions.handle) {
+      component.node.style.cursor = 'grabbing';
+    }
+
+    const rect = component.node.getBoundingClientRect();
+    grabOffsetX = clientX - rect.left;
+    grabOffsetY = clientY - rect.top;
+
+    dragGhost = component.node.cloneNode(true) as HTMLElement;
+    dragGhost.classList.add(dragOptions.ghostClass || 'dragging-ghost');
+    dragGhost.removeAttribute('id');
+    dragGhost.querySelectorAll('[id]').forEach((el) => {
+      el.removeAttribute('id');
+    });
+    dragGhost.style.position = 'fixed';
+    dragGhost.style.pointerEvents = 'none';
+    dragGhost.style.left = `${clientX - grabOffsetX}px`;
+    dragGhost.style.top = `${clientY - grabOffsetY}px`;
+    document.body.appendChild(dragGhost);
+
+    if (dragOptions.dragClass) {
+      component.node.classList.add(dragOptions.dragClass);
+    }
+    component.node.setAttribute('aria-grabbed', 'true');
+
+    const manager = DragDropManager.getInstance();
+    try {
+      dragOptions.onDragStart?.(component);
+      if (!isDragging) return;
+
+      if (component.parent) {
+        manager.startDrag(
+          {
+            draggable: component,
+            dropZone: null,
+            originalParent: component.parent,
+            mouseX: clientX,
+            mouseY: clientY,
+          },
+          () => clearDragPresentation(),
+        );
+      }
+
+      if (!isDragging) return;
+      if (mode === 'mouse') {
+        document.addEventListener('mousemove', onMouseMove);
+        document.addEventListener('mouseup', onMouseUp);
+      } else {
+        document.addEventListener('touchmove', onTouchMove, { passive: false });
+        document.addEventListener('touchend', onTouchEnd);
+        document.addEventListener('touchcancel', onTouchCancel);
+      }
+      document.addEventListener('keydown', onDocumentKeyDown);
+    } catch (error) {
+      clearDragPresentation();
+      manager.cancelDrag(component);
+      throw error;
+    }
+  };
+
+  const startKeyboardDrag = (triggerEvent: KeyboardEvent): void => {
+    if (dragOptions.disabled || isDragging || detached || !component.parent) return;
+
+    isDragging = true;
+    isKeyboardDragging = true;
+
+    if (dragOptions.dragClass) {
+      component.node.classList.add(dragOptions.dragClass);
+    }
+    component.node.setAttribute('aria-grabbed', 'true');
+
+    const manager = DragDropManager.getInstance();
+    try {
+      dragOptions.onDragStart?.(component);
+      if (!isDragging || !component.parent) return;
+
+      const rect = component.node.getBoundingClientRect();
+      manager.startDrag(
+        {
+          draggable: component,
+          dropZone: null,
+          originalParent: component.parent,
+          mouseX: rect.left,
+          mouseY: rect.top,
+        },
+        () => clearDragPresentation(),
+      );
+
+      if (!isDragging) return;
+
+      keyboardZone = manager.findDropZoneForComponent(component.parent);
+      if (keyboardZone) {
+        const currentIndex = keyboardZone.children.indexOf(component);
+        keyboardIndex = currentIndex >= 0 ? currentIndex : 0;
+        manager.previewDropAt(keyboardZone, keyboardIndex);
+      } else {
+        keyboardIndex = 0;
+      }
+
+      if (!isDragging) return;
+      lastKeyboardTrigger = triggerEvent;
+      document.addEventListener('keydown', onDocumentKeyDown);
+    } catch (error) {
+      clearDragPresentation();
+      manager.cancelDrag(component);
+      throw error;
+    }
+  };
+
+  const onMouseDownDelegate = (e: MouseEvent): void => {
+    if (dragOptions.disabled || isDragging || detached) return;
+    if (e.button !== 0) return;
+    const target = e.target;
+    if (!(target instanceof Element)) return;
+    if (!validatePointerTarget(target)) return;
+
     e.preventDefault();
     e.stopPropagation();
-
-    // Proceed with drag
-    this.onMouseDown(e);
+    startPointerDrag(e.clientX, e.clientY, 'mouse');
   };
+
+  const onTouchStart = (e: TouchEvent): void => {
+    if (dragOptions.disabled || isDragging || detached) return;
+    if (e.touches.length !== 1) return;
+    const touch = e.touches[0];
+    if (!touch) return;
+    const target = e.target;
+    if (!(target instanceof Element)) return;
+    if (!validatePointerTarget(target)) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+    startPointerDrag(touch.clientX, touch.clientY, 'touch');
+  };
+
+  const onNodeKeyDown = (e: KeyboardEvent): void => {
+    if (dragOptions.disabled || isDragging || detached) return;
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.key !== ' ' && e.key !== 'Enter') return;
+
+    const target = e.target;
+    if (!(target instanceof Element)) return;
+    if (isKeyboardIgnoredTarget(target, component.node, dragOptions.handle)) return;
+    if (!component.parent) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+    startKeyboardDrag(e);
+  };
+
+  const detach = (): void => {
+    if (detached) return;
+    detached = true;
+
+    if (draggableControllers.get(component) === controller) {
+      draggableControllers.delete(component);
+    }
+
+    const subIndex = component.subscriptions.indexOf(detach);
+    if (subIndex !== -1) {
+      component.subscriptions.splice(subIndex, 1);
+    }
+
+    component.node.removeEventListener('mousedown', onMouseDownDelegate);
+    component.node.removeEventListener('touchstart', onTouchStart);
+    component.node.removeEventListener('keydown', onNodeKeyDown);
+
+    clearDragPresentation();
+
+    if (handleElement) {
+      handleElement.style.cursor = '';
+      handleElement = null;
+    } else if (!dragOptions.handle) {
+      component.node.style.cursor = '';
+    }
+
+    DragDropManager.getInstance().cancelDrag(component);
+  };
+
+  const controller: DraggableController = {
+    component,
+    setDraggable(enabled: boolean): void {
+      dragOptions.disabled = !enabled;
+      applyCursor(enabled ? 'grab' : '');
+    },
+    isDraggableEnabled(): boolean {
+      return !dragOptions.disabled;
+    },
+    refreshDragListeners(): void {
+      if (dragOptions.handle) {
+        applyCursor(dragOptions.disabled ? '' : 'grab');
+      }
+    },
+    detach,
+  };
+
+  draggableControllers.set(component, controller);
+  component.subscribe(detach);
+
+  component.node.addEventListener('mousedown', onMouseDownDelegate);
+  component.node.addEventListener('touchstart', onTouchStart, { passive: false });
+  component.node.addEventListener('keydown', onNodeKeyDown);
+
+  if (!dragOptions.handle && !dragOptions.disabled) {
+    component.node.style.cursor = 'grab';
+  }
+
+  return controller;
+}
+
+export class DraggableComponent<T extends HTMLElement = HTMLElement> extends BaseComponent<T> {
+  private controller: DraggableController;
+
+  constructor(props: Props<T>, options: DraggableOptions, ...children: AnyBaseComponent[]) {
+    super(props, ...children);
+    this.controller = attachDraggable(this, options);
+  }
 
   /**
    * Refresh drag listeners (useful when handle styling needs to be updated)
    */
   public refreshDragListeners(): void {
-    if (this.dragOptions.handle) {
-      const handle = this.node.querySelector(this.dragOptions.handle);
-      if (handle) {
-        this.handleElement = handle as HTMLElement;
-        this.handleElement.style.cursor = this.dragOptions.disabled ? '' : 'grab';
-      }
-    }
-  }
-
-  private onMouseDown = (e: MouseEvent): void => {
-    if (this.dragOptions.disabled || this.isDragging) return;
-
-    // Only handle left mouse button
-    if (e.button !== 0) return;
-
-    this.isDragging = true;
-
-    if (this.handleElement) {
-      this.handleElement.style.cursor = 'grabbing';
-    }
-
-    // Calculate grab offset relative to the element's bounding rect
-    const rect = this.node.getBoundingClientRect();
-    this.grabOffsetX = e.clientX - rect.left;
-    this.grabOffsetY = e.clientY - rect.top;
-
-    // Create ghost element
-    this.dragGhost = this.node.cloneNode(true) as HTMLElement;
-    this.dragGhost.classList.add(this.dragOptions.ghostClass || 'dragging-ghost');
-
-    // Strip IDs from ghost and its children to avoid duplicates in DOM
-    this.dragGhost.removeAttribute('id');
-    this.dragGhost.querySelectorAll('[id]').forEach((el) => {
-      el.removeAttribute('id');
-    });
-
-    this.dragGhost.style.position = 'fixed';
-    this.dragGhost.style.pointerEvents = 'none';
-    this.dragGhost.style.left = `${e.clientX - this.grabOffsetX}px`;
-    this.dragGhost.style.top = `${e.clientY - this.grabOffsetY}px`;
-    document.body.appendChild(this.dragGhost);
-
-    // Apply drag class
-    if (this.dragOptions.dragClass) {
-      this.node.classList.add(this.dragOptions.dragClass);
-    }
-
-    const manager = DragDropManager.getInstance();
-    try {
-      this.dragOptions.onDragStart?.(this);
-      if (!this.isDragging) return;
-
-      if (this.parent) {
-        manager.startDrag(
-          {
-            draggable: this,
-            dropZone: null,
-            originalParent: this.parent,
-            mouseX: e.clientX,
-            mouseY: e.clientY,
-          },
-          () => this.clearDragPresentation(),
-        );
-      }
-
-      if (!this.isDragging) return;
-      document.addEventListener('mousemove', this.onMouseMove);
-      document.addEventListener('mouseup', this.onMouseUp);
-    } catch (error) {
-      this.clearDragPresentation();
-      manager.cancelDrag(this);
-      throw error;
-    }
-  };
-
-  private onMouseMove = (e: MouseEvent): void => {
-    if (!this.isDragging) return;
-
-    e.preventDefault();
-
-    if (this.dragGhost) {
-      this.dragGhost.style.left = `${e.clientX - this.grabOffsetX}px`;
-      this.dragGhost.style.top = `${e.clientY - this.grabOffsetY}px`;
-    }
-
-    const manager = DragDropManager.getInstance();
-    if (manager.getCurrentDrag()?.draggable === this) manager.updateDrag(e.clientX, e.clientY);
-  };
-
-  private onMouseUp = (e: MouseEvent): void => {
-    if (!this.isDragging) return;
-
-    e.preventDefault();
-
-    this.clearDragPresentation();
-    const manager = DragDropManager.getInstance();
-    const success =
-      manager.getCurrentDrag()?.draggable === this && manager.endDrag({ mouseX: e.clientX, mouseY: e.clientY });
-    this.dragOptions.onDragEnd?.(this, success);
-  };
-
-  private clearDragPresentation(): void {
-    if (!this.isDragging) return;
-    this.isDragging = false;
-
-    if (this.handleElement) {
-      this.handleElement.style.cursor = 'grab';
-    }
-
-    // Remove ghost element
-    this.dragGhost?.remove();
-    this.dragGhost = null;
-
-    // Remove drag class
-    if (this.dragOptions.dragClass) {
-      this.node.classList.remove(this.dragOptions.dragClass);
-    }
-
-    document.removeEventListener('mousemove', this.onMouseMove);
-    document.removeEventListener('mouseup', this.onMouseUp);
+    this.controller.refreshDragListeners();
   }
 
   public setDraggable(enabled: boolean): void {
-    this.dragOptions.disabled = !enabled;
-    if (!this.dragOptions.handle) {
-      this.node.style.cursor = enabled ? 'grab' : '';
-    } else {
-      const handle = this.node.querySelector(this.dragOptions.handle);
-      if (handle) {
-        (handle as HTMLElement).style.cursor = enabled ? 'grab' : '';
-      }
-    }
+    this.controller.setDraggable(enabled);
   }
 
   public isDraggableEnabled(): boolean {
-    return !this.dragOptions.disabled;
+    return this.controller.isDraggableEnabled();
   }
 
   public override destroy(): void {
-    this.node.removeEventListener('mousedown', this.onMouseDownDelegate);
-    this.clearDragPresentation();
     try {
-      DragDropManager.getInstance().cancelDrag(this);
+      this.controller.detach();
     } finally {
       super.destroy();
     }

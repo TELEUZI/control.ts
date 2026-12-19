@@ -292,18 +292,53 @@ describe('Factory Functions', () => {
     expect(dropZone).toBeInstanceOf(DropZoneComponent);
   });
 
-  it('should convert component to draggable using makeDraggable', () => {
+  it('should attach draggable behavior without replacing component or node using makeDraggable', () => {
+    const onDragStart = vi.fn();
+    const onDrop = vi.fn();
+    const zone = makeDropZone(new BaseComponent({ tag: 'div' }), { onDrop });
     const component = new BaseComponent({ tag: 'div', txt: 'Convert me' });
-    const draggable = makeDraggable(component, {});
+    const originalNode = component.node;
+    zone.append(component);
 
-    expect(draggable).toBeInstanceOf(DraggableComponent);
+    const draggable = makeDraggable(component, { onDragStart });
+
+    expect(draggable).toBe(component);
+    expect(draggable.node).toBe(originalNode);
+    expect(draggable.node.textContent).toBe('Convert me');
+
+    draggable.node.dispatchEvent(new MouseEvent('mousedown', { button: 0, clientX: 10, clientY: 10 }));
+    expect(onDragStart).toHaveBeenCalledWith(component);
+    document.dispatchEvent(new MouseEvent('mouseup', { clientX: 10, clientY: 10 }));
   });
 
-  it('should convert component to drop zone using makeDropZone', () => {
-    const component = new BaseComponent({ tag: 'div' });
-    const dropZone = makeDropZone(component, {});
+  it('should attach drop zone behavior without replacing component or node using makeDropZone', () => {
+    const onDrop = vi.fn();
+    const component = new BaseComponent({ tag: 'div', txt: 'Zone' });
+    const originalNode = component.node;
+    const dropZone = makeDropZone(component, { onDrop });
+    const item = makeDraggable(new BaseComponent({ tag: 'div', txt: 'Item' }), {});
+    const source = makeDropZone(new BaseComponent({ tag: 'div' }), {});
+    source.append(item);
+    document.body.append(source.node, dropZone.node);
 
-    expect(dropZone).toBeInstanceOf(DropZoneComponent);
+    expect(dropZone).toBe(component);
+    expect(dropZone.node).toBe(originalNode);
+    expect(dropZone.node.textContent).toBe('Zone');
+
+    const originalElementFromPoint = document.elementFromPoint;
+    document.elementFromPoint = vi.fn().mockReturnValue(dropZone.node);
+    try {
+      item.node.dispatchEvent(new MouseEvent('mousedown', { button: 0, clientX: 5, clientY: 5 }));
+      document.dispatchEvent(new MouseEvent('mousemove', { clientX: 5, clientY: 5 }));
+      document.dispatchEvent(new MouseEvent('mouseup', { clientX: 5, clientY: 5 }));
+    } finally {
+      document.elementFromPoint = originalElementFromPoint;
+      source.node.remove();
+      dropZone.node.remove();
+    }
+
+    expect(item.parent).toBe(dropZone);
+    expect(onDrop).toHaveBeenCalledWith(item, dropZone, 0);
   });
 });
 

@@ -76,6 +76,11 @@
       "types": "./dist/bc-to-fc.d.ts",
       "require": "./dist/bc-to-fc.js",
       "import": "./dist/bc-to-fc.mjs"
+    },
+    "./keyed-list": {
+      "types": "./dist/keyed-list.d.ts",
+      "require": "./dist/keyed-list.js",
+      "import": "./dist/keyed-list.mjs"
     }
   },
   "main": "./dist/index.js",
