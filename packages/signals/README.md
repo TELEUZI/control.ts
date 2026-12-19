@@ -27,6 +27,9 @@ pnpm add @control.ts/signals
 - `@control.ts/signals/factories` — `createElement`, `createElementFactory`, `createElementFactoryWithCustomProps`, `createElementFactory$`
 - `@control.ts/signals/mount` — `mount(root, app)`
 - `@control.ts/signals/bc-to-fc` — `bcToFc` and `bc$`
+- `@control.ts/signals/svg` — re-exported SVG namespace factories (`svg`, `path`, `circle`, …)
+- `@control.ts/signals/dnd` — re-exported DnD helpers and controllers (`attachDraggable`, `attachDropZone`, `makeDraggable`, `makeDropZone`, …)
+- `@control.ts/signals/dnd/dnd.css` — optional default drag-and-drop stylesheet
 
 ## Usage
 

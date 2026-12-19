@@ -4,8 +4,8 @@ Zero-reactivity-dependency HTML element factories and managed `BaseComponent` fa
 
 ## Highlights
 
-- **Plain HTML factories (`div()`, `a()`, `input()`, …)**: Return native `HTMLElement` nodes with strict DOM prop, `aria-*`/`data-*`, and `style` typing (`552 B` gzipped for plain `div()`).
-- **Managed `BaseComponent` factories (`div$()`, `button$()`, …)**: Wrap elements in `BaseComponent` with single-parent child ownership, `moveTo()`, `remove()`, `subscribe()`, and deterministic `destroy()` teardown (`1,901 B` gzipped for `div$()`).
+- **Plain HTML factories (`div()`, `a()`, `input()`, …)**: Return native `HTMLElement` nodes with strict DOM prop, `aria-*`/`data-*`, and `style` typing (`538 B` gzipped for plain `div()`).
+- **Managed `BaseComponent` factories (`div$()`, `button$()`, …)**: Wrap elements in `BaseComponent` with single-parent child ownership, `moveTo()`, `remove()`, `subscribe()`, and deterministic `destroy()` teardown (`2,202 B` gzipped for `div$()`).
 - **Drag & Drop re-exports**: Includes `attachDraggable`, `attachDropZone`, `makeDraggable`, `makeDropZone`, and `@control.ts/min/dnd/dnd.css`.
 
 Need fine-grained reactive signals and `syncKeyedList`? Use **[`@control.ts/signals`](../signals/README.md)**.
@@ -25,6 +25,7 @@ pnpm add @control.ts/min
 - `@control.ts/min/factories` — `createElement`, `createElementFactory`, `createElementFactoryWithCustomProps`, `createElementFactory$`
 - `@control.ts/min/mount` — `mount(root, app)`
 - `@control.ts/min/bc-to-fc` — `bcToFc` and `bc$`
+- `@control.ts/min/svg` — re-exported SVG namespace factories (`svg`, `path`, `circle`, …)
 - `@control.ts/min/dnd` — drag-and-drop helpers and controllers
 - `@control.ts/min/dnd/dnd.css` — optional default drag-and-drop styles
 

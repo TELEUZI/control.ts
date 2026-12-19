@@ -94,10 +94,10 @@ All element and component factories are tree-shakable, so you only pay for the l
 
 | Scenario                                                                              | Minified | Gzipped |
 | ------------------------------------------------------------------------------------- | -------: | ------: |
-| Plain `div()` (`@control.ts/min` or `@control.ts/min/element-tags`)                   |  1,160 B |   552 B |
-| Menu with `mount()` (`@control.ts/min`)                                               |  3,379 B | 1,364 B |
-| Managed `div$()` (`BaseComponent`, `@control.ts/min`)                                 |  5,333 B | 1,901 B |
-| Reactive `button$()` + `Signal` (`@control.ts/signals`, incl. `@preact/signals-core`) | 11,861 B | 3,988 B |
+| Plain `div()` (`@control.ts/min` or `@control.ts/min/element-tags`)                   |  1,088 B |   538 B |
+| Menu with `mount()` (`@control.ts/min`)                                               |  1,984 B |   935 B |
+| Managed `div$()` (`BaseComponent`, `@control.ts/min`)                                 |  6,080 B | 2,202 B |
+| Reactive `button$()` + `Signal` (`@control.ts/signals`, incl. `@preact/signals-core`) | 12,579 B | 4,287 B |
 
 Reproduce these measurements and verify bundle budgets locally with:
 

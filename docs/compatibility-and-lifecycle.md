@@ -50,6 +50,8 @@ Only the entrypoints listed in each package's `exports` map are part of the publ
 | `@control.ts/signals/utils`          | `isSignal`, `getValue$`, `Signalize`                                      |
 | `@control.ts/signals/bc-to-fc`       | `bcToFc` adapter and `bc$` factory                                        |
 | `@control.ts/signals/keyed-list`     | `syncKeyedList` and `KeyedListOptions`                                    |
+| `@control.ts/signals/dnd`            | Re-exported DnD helpers and controllers                                   |
+| `@control.ts/signals/dnd/dnd.css`    | Optional default drag-and-drop stylesheet                                 |
 
 ## Lifecycle & Tree Ownership Guarantees
 

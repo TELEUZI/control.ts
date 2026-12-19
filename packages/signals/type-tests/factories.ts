@@ -1,4 +1,5 @@
 import { $, a$, button$, div$, input, input$ } from '@control.ts/signals';
+import { attachDraggable, attachDropZone } from '@control.ts/signals/dnd';
 import { path as svgPath, svg } from '@control.ts/signals/svg';
 
 input({ value: 'ok' });
@@ -38,3 +39,6 @@ export const svgNode: SVGSVGElement = svg(
   svgPath({ d: 'M0 0h24v24H0z' }),
 );
 export const pathNode: SVGPathElement = svgPath({ d: 'M0 0L10 10' });
+
+export const draggableController = attachDraggable(div$({}), {});
+export const dropZoneController = attachDropZone(div$({}), {});

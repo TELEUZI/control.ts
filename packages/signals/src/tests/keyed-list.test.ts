@@ -189,6 +189,54 @@ describe('syncKeyedList', () => {
     expect(right.children).toEqual([task1, task2]);
   });
 
+  it('evicts removed keys from an external pool when disposeRemoved is true and renders a fresh live component on re-add', () => {
+    const pool = new Map<number, BaseComponent>();
+    const sig1 = $('One');
+    const sig2 = $('Two');
+    const items = $<Item[]>([
+      { id: 1, label: 'One' },
+      { id: 2, label: 'Two' },
+    ]);
+    const container = div$({});
+    const render = vi.fn((item: Item) => div$({ id: `item-${item.id}`, txt: item.id === 1 ? sig1 : sig2 }));
+
+    syncKeyedList(container, {
+      items,
+      key: (item) => item.id,
+      render,
+      pool,
+      disposeRemoved: true,
+    });
+
+    const firstRemoved = pool.get(2);
+    if (!firstRemoved) throw new Error('Expected key 2 in pool');
+    const destroySpy = vi.spyOn(firstRemoved, 'destroy');
+
+    items.value = [{ id: 1, label: 'One' }];
+
+    expect(destroySpy).toHaveBeenCalledTimes(1);
+    expect(pool.has(2)).toBe(false);
+    expect(pool.has(1)).toBe(true);
+    expect(firstRemoved.subscriptions).toHaveLength(0);
+
+    // Re-adding key 2 must create a fresh live instance instead of reusing the destroyed one
+    items.value = [
+      { id: 1, label: 'One' },
+      { id: 2, label: 'Two' },
+    ];
+
+    const readded = pool.get(2);
+    if (!readded) throw new Error('Expected re-added key 2 in pool');
+    expect(render).toHaveBeenCalledTimes(3);
+    expect(readded).not.toBe(firstRemoved);
+    expect(container.children[1]).toBe(readded);
+    expect(readded.subscriptions.length).toBeGreaterThan(0);
+
+    sig2.value = 'Two Live Again';
+    expect(firstRemoved.node.textContent).toBe('Two');
+    expect(readded.node.textContent).toBe('Two Live Again');
+  });
+
   it('invokes update for existing items and skips duplicate keys keeping the first occurrence', () => {
     const items = $<Item[]>([
       { id: 1, label: 'First' },

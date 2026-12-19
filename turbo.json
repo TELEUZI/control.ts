@@ -21,11 +21,11 @@
       "cache": true
     },
     "coverage": {
-      "dependsOn": ["^build"],
+      "dependsOn": ["build"],
       "cache": true
     },
     "test:run": {
-      "dependsOn": ["^build"],
+      "dependsOn": ["build"],
       "cache": true
     },
     "bench": {
