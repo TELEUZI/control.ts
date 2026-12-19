@@ -11,11 +11,10 @@ const defaultLoader: Loader = (config) => {
 };
 
 const createSizeToSrcset = (src: string, imageWidth: number, loader: Loader = defaultLoader) => {
-  const isWidthSrcset = widthRegexp.test(src);
-
   return (size: string) => {
     const width = size.trim();
-    const widthAsNumber = isWidthSrcset ? parseFloat(size) : parseFloat(size) * imageWidth;
+    const isWidthSrcset = widthRegexp.test(width);
+    const widthAsNumber = isWidthSrcset ? parseFloat(width) : parseFloat(width) * imageWidth;
 
     if (Number.isNaN(widthAsNumber)) {
       throw new DesignSystemError('unexpected NaN');

@@ -24,3 +24,4 @@ jobs:
       - run: pnpm run check:pack
       - run: pnpm --filter @control.ts/tags-scraper run check
       - run: pnpm run check:size
+      - run: pnpm run check:examples

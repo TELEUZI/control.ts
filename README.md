@@ -63,8 +63,6 @@ The provided TypeScript code snippet demonstrates the implementation of a button
 import type { Signalize } from '@control.ts/signals';
 import { $$, button$, getValue$ } from '@control.ts/signals';
 
-import styles from './button.module.scss';
-
 interface Props {
   txt: string;
   onClick?: () => void;
@@ -73,7 +71,7 @@ interface Props {
 
 export const Button = ({ txt, onClick, className }: Props) =>
   button$({
-    className: $$(() => `${styles.button} ${getValue$(className) || ''}`),
+    className: $$(() => `btn ${getValue$(className) ?? ''}`.trim()),
     txt,
     onclick: (e: Event) => {
       e.preventDefault();
@@ -85,10 +83,10 @@ export const Button = ({ txt, onClick, className }: Props) =>
 In this example:
 
 - The `Button` component is defined, accepting props such as text (`txt`), an optional click event handler (`onClick`), and a dynamic class name (`className`).
-- The `className` is defined as a `Signalize<string>`, indicating that it can be a `Signal` with `string` value.
-- Inside the `Button` component, the `button$` function from `control.ts` is used to create a button element. It is a wrapper of the `BaseComponent` with `button` tagName.
-- The `className` for the button is computed dynamically using `$$`, a computed signal that combines styles from the css module with any additional classes provided through the className prop.
-- The `getValue$` retrieves the current value from a signal or a non-signal input and ensures that the latest value is obtained.
+- The `className` is defined as a `Signalize<string>`, indicating that it can be a `ReadonlySignal<string>` or a plain `string`.
+- Inside the `Button` component, the `button$` function from `@control.ts/signals` is used to create a button element wrapping `BaseComponent<HTMLButtonElement>`.
+- The `className` for the button is computed dynamically using `$$`, a computed signal that combines the `'btn'` class with any additional classes provided through the `className` prop.
+- `getValue$` retrieves the current value from either a signal or a plain value.
 
 ## Bundle Size
 
@@ -106,6 +104,15 @@ Reproduce these measurements and verify bundle budgets locally with:
 ```bash
 pnpm run check:size
 ```
+
+## Documentation
+
+- [Getting Started Guide](./docs/getting-started.md) — choosing between plain DOM, `BaseComponent`, and Signals, plus widget embedding & cleanup
+- [Compatibility & Lifecycle Contract](./docs/compatibility-and-lifecycle.md) — public import paths, tree ownership invariants, browser/Node support, and 0.x → 1.0 migration
+- [Benchmarks & Bundle Size](./docs/benchmarks-and-size.md) — bundle budgets and microbenchmark methodology
+- [`@control.ts/control`](./packages/control/README.md) — core `Control`, `BaseComponent`, `dom-props`, factory builders, and attachable DnD
+- [`@control.ts/min`](./packages/min/README.md) — typed HTML and `BaseComponent` factories with zero reactivity dependencies
+- [`@control.ts/signals`](./packages/signals/README.md) — Preact Signals bindings, reactive children, and `syncKeyedList`
 
 ## License
 
