@@ -3,7 +3,7 @@ import { Control } from '@control.ts/control';
 import { escapeAttr, isValidTagName } from '../shared/escape';
 import type { RenderIslandOptions, RenderToStringOptions, RenderToStringResult } from '../shared/types';
 import { runWithSsrDocument, runWithSsrDocumentAsync } from './ambient-dom';
-import { HTML_VOID_TAGS, SsrDocument, type SsrElement } from './ssr-dom';
+import { HTML_VOID_TAGS, isValidBoundaryScope, SsrDocument, type SsrElement } from './ssr-dom';
 
 type Renderable = Control | HTMLElement | SVGElement | SsrElement;
 
@@ -105,6 +105,10 @@ export function renderIsland(
   render: () => Renderable,
   options: RenderIslandOptions = {},
 ): RenderToStringResult {
+  if (typeof name !== 'string' || !isValidBoundaryScope(name)) {
+    throw new RangeError(`Invalid island name: ${JSON.stringify(name)}`);
+  }
+
   const trigger = options.hydrate ?? 'load';
   const rawTag = options.tag ?? 'div';
   const tag = rawTag.toLowerCase();

@@ -119,8 +119,8 @@ function attrToDatasetProp(attr: string): string {
   return attr.slice(5).replace(/-([a-z])/g, (_, ch: string) => ch.toUpperCase());
 }
 
-function isValidBoundaryScope(scope: string): boolean {
-  if (scope.length === 0) return false;
+export function isValidBoundaryScope(scope: string): boolean {
+  if (scope.length === 0 || scope.includes('--')) return false;
   for (let i = 0; i < scope.length; i++) {
     const code = scope.charCodeAt(i);
     if (code <= 0x20 || (code >= 0x7f && code <= 0x9f)) {
@@ -1231,7 +1231,7 @@ class _SsrHtmlElement extends _SsrElement {
   protected override serializeInnerHtml(selectValue?: string | null): string {
     if (this.localName === 'textarea') {
       const content = this._hasValue ? escapeHtml(this._value) : super.serializeInnerHtml();
-      return content.startsWith('\n') ? `\n${content}` : content;
+      return content.startsWith('\n') || content.startsWith('\r') ? `\n${content}` : content;
     }
     if (RAW_TEXT_TAGS.has(this.localName)) {
       return escapeRawText(this.textContent, this.localName);

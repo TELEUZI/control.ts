@@ -133,45 +133,115 @@ function isAsciiWhitespace(ch: string): boolean {
   return ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f';
 }
 
+function toAsciiLowerChar(code: number): number {
+  return code >= 0x41 && code <= 0x5a ? code + 0x20 : code;
+}
+
+function matchesTagNameAt(input: string, index: number, lowerTag: string): boolean {
+  if (index + lowerTag.length > input.length) return false;
+  for (let i = 0; i < lowerTag.length; i++) {
+    if (toAsciiLowerChar(input.charCodeAt(index + i)) !== lowerTag.charCodeAt(i)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isTagDelimiter(ch: string | undefined): boolean {
+  return ch !== undefined && (isAsciiWhitespace(ch) || ch === '>' || ch === '/');
+}
+
+function findOpeningTagEnd(input: string, afterName: number): number {
+  let quote: string | null = null;
+  for (let i = afterName; i < input.length; i++) {
+    const ch = input[i]!;
+    if (quote) {
+      if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '>') {
+      return i;
+    }
+  }
+  return -1;
+}
+
+function findRawTextBlockEnd(input: string, start: number, lowerTag: string): number {
+  const len = input.length;
+  let i = start;
+  while (i < len) {
+    const lt = input.indexOf('<', i);
+    if (lt === -1) return len;
+    if (input[lt + 1] === '/' && matchesTagNameAt(input, lt + 2, lowerTag)) {
+      const afterName = lt + 2 + lowerTag.length;
+      if (afterName < len && isTagDelimiter(input[afterName])) {
+        const gt = input.indexOf('>', afterName);
+        return gt === -1 ? len : gt + 1;
+      }
+    }
+    i = lt + 1;
+  }
+  return len;
+}
+
 function findOpeningTag(input: string, tagName: string): OpeningTagMatch | null {
-  const target = `<${tagName.toLowerCase()}`;
-  const lower = input.toLowerCase();
-  let searchFrom = 0;
+  const target = tagName.toLowerCase();
+  const len = input.length;
+  let i = 0;
 
-  while (searchFrom < input.length) {
-    const start = lower.indexOf(target, searchFrom);
-    if (start === -1) return null;
+  while (i < len) {
+    const lt = input.indexOf('<', i);
+    if (lt === -1) return null;
 
-    const afterName = start + target.length;
-    if (afterName >= input.length) return null;
-
-    const nextCh = input[afterName]!;
-    if (!isAsciiWhitespace(nextCh) && nextCh !== '>' && nextCh !== '/') {
-      searchFrom = afterName;
+    if (input.startsWith('<!--', lt)) {
+      const commentEnd = input.indexOf('-->', lt + 4);
+      if (commentEnd === -1) return null;
+      i = commentEnd + 3;
       continue;
     }
 
-    let quote: string | null = null;
-    for (let i = afterName; i < input.length; i++) {
-      const ch = input[i]!;
-      if (quote) {
-        if (ch === quote) {
-          quote = null;
-        }
+    if (target !== 'script' && matchesTagNameAt(input, lt + 1, 'script')) {
+      const afterScript = lt + 7;
+      if (afterScript < len && isTagDelimiter(input[afterScript])) {
+        const openEnd = findOpeningTagEnd(input, afterScript);
+        if (openEnd === -1) return null;
+        i = findRawTextBlockEnd(input, openEnd + 1, 'script');
         continue;
-      }
-      if (ch === '"' || ch === "'") {
-        quote = ch;
-      } else if (ch === '>') {
-        return {
-          start,
-          end: i + 1,
-          rawAttrs: input.slice(afterName, i),
-        };
       }
     }
 
-    return null;
+    if (target !== 'style' && matchesTagNameAt(input, lt + 1, 'style')) {
+      const afterStyle = lt + 6;
+      if (afterStyle < len && isTagDelimiter(input[afterStyle])) {
+        const openEnd = findOpeningTagEnd(input, afterStyle);
+        if (openEnd === -1) return null;
+        i = findRawTextBlockEnd(input, openEnd + 1, 'style');
+        continue;
+      }
+    }
+
+    if (matchesTagNameAt(input, lt + 1, target)) {
+      const afterName = lt + 1 + target.length;
+      if (afterName >= len) return null;
+      if (!isTagDelimiter(input[afterName])) {
+        i = afterName;
+        continue;
+      }
+
+      const closeIdx = findOpeningTagEnd(input, afterName);
+      if (closeIdx === -1) return null;
+      return {
+        start: lt,
+        end: closeIdx + 1,
+        rawAttrs: input.slice(afterName, closeIdx),
+      };
+    }
+
+    i = lt + 1;
   }
 
   return null;
@@ -297,7 +367,10 @@ export function renderDocument(options: RenderDocumentOptions): string {
   const patches: TemplatePatch[] = [];
 
   const htmlAttrUpdates: Record<string, HeadTagAttrValue> = { ...options.head?.htmlAttrs };
-  if (options.lang !== undefined && !('lang' in htmlAttrUpdates)) {
+  const hasExplicitLang = Object.entries(htmlAttrUpdates).some(
+    ([key, value]) => key.toLowerCase() === 'lang' && value !== undefined,
+  );
+  if (options.lang !== undefined && !hasExplicitLang) {
     htmlAttrUpdates.lang = options.lang;
   }
   if (Object.keys(htmlAttrUpdates).length > 0) {

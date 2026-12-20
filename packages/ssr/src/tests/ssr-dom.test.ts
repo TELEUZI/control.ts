@@ -12,6 +12,7 @@ import {
   setServerSsrContextProvider,
 } from '../index';
 import { renderIsland, renderToString, SsrDocument, SsrHtmlElement, SsrNode, SVG_NAMESPACE } from '../server';
+import { getServerSsrContextProvider } from '../shared/context';
 
 describe('SsrDocument & DOM parity (pure Node)', () => {
   it('never defines globalThis.window and reports isServer() === true', () => {
@@ -277,6 +278,8 @@ describe('SsrDocument & DOM parity (pure Node)', () => {
     expect(() => doc.runInBoundary('', () => undefined)).toThrow(RangeError);
     expect(() => doc.runInBoundary('bad scope', () => undefined)).toThrow(RangeError);
     expect(() => doc.runInBoundary('bad\nscope', () => undefined)).toThrow(RangeError);
+    expect(() => doc.runInBoundary('card--featured', () => undefined)).toThrow(RangeError);
+    expect(() => renderToString(() => hydrationBoundary('card--featured', () => div({})))).toThrow(RangeError);
   });
 
   it('ignores comment nodes in textContent, supports insertBefore(node, undefined), dataset `in`, classList.replace dedupe, textarea/select value, and SVG raw style', () => {
@@ -331,9 +334,15 @@ describe('SsrDocument & DOM parity (pure Node)', () => {
     expect(svgScript.outerHTML).toBe('<script>&lt;img src=x onerror=alert(1)&gt;</script>');
   });
 
-  it('preserves leading newline in textarea and keeps normal values unchanged', () => {
+  it('preserves leading newline, CRLF, and CR in textarea and keeps normal values unchanged', () => {
     const leadingNewline = renderToString(() => textarea({ value: '\nhello' }));
     expect(leadingNewline.html).toBe('<textarea>\n\nhello</textarea>');
+
+    const leadingCrlf = renderToString(() => textarea({ value: '\r\nhello' }));
+    expect(leadingCrlf.html).toBe('<textarea>\n\r\nhello</textarea>');
+
+    const leadingCr = renderToString(() => textarea({ value: '\rhello' }));
+    expect(leadingCr.html).toBe('<textarea>\n\rhello</textarea>');
 
     const plain = renderToString(() => textarea({ value: 'hello' }));
     expect(plain.html).toBe('<textarea>hello</textarea>');
@@ -399,6 +408,52 @@ describe('SsrDocument & DOM parity (pure Node)', () => {
 
     el.style.removeProperty('--accent');
     expect(el.style.getPropertyPriority('--accent')).toBe('');
+
+    el.style.cssText = 'border: 1px/*c*/solid red';
+    expect(el.style.getPropertyValue('border')).toBe('1px solid red');
+    expect(el.style.toCssText()).toBe('border: 1px solid red');
+  });
+
+  it('supports float twin, drops stale !important on direct assignment, and keeps vendor twin getPropertyValue consistent with toCssText()', () => {
+    const { html } = renderToString(() => {
+      const el = div({ style: { float: 'left' } });
+      expect(el.style.getPropertyValue('float')).toBe('left');
+      expect(el.style.removeProperty('float')).toBe('left');
+      expect(el.style.getPropertyValue('float')).toBe('');
+      expect(el.style.cssText).toBe('');
+
+      el.style.setProperty('float', 'right', 'important');
+      expect(el.style.getPropertyValue('float')).toBe('right');
+      expect(el.style.getPropertyPriority('float')).toBe('important');
+      el.style.float = 'none';
+      expect(el.style.getPropertyValue('float')).toBe('none');
+      expect(el.style.getPropertyPriority('float')).toBe('');
+      expect(el.style.cssText).toBe('float: none');
+
+      el.style.setProperty('color', 'red', 'important');
+      expect(el.style.getPropertyPriority('color')).toBe('important');
+      el.style.color = '';
+      expect(el.style.getPropertyPriority('color')).toBe('');
+      expect(el.style.cssText).not.toContain('!important');
+
+      el.style.setProperty('color', 'red', 'important');
+      el.style.color = 'green';
+      expect(el.style.getPropertyPriority('color')).toBe('');
+      expect(el.style.cssText).toContain('color: green');
+      expect(el.style.cssText).not.toContain('!important');
+
+      el.style.setProperty('-webkit-transform', 'scale(1)');
+      el.style.webkitTransform = 'scale(2)';
+      expect(el.style.getPropertyValue('-webkit-transform')).toBe('scale(2)');
+      expect(el.style.cssText).toContain('-webkit-transform: scale(2)');
+
+      return el;
+    });
+
+    expect(html).toContain('float: none');
+    expect(html).toContain('color: green');
+    expect(html).toContain('-webkit-transform: scale(2)');
+    expect(html).not.toContain('!important');
   });
 
   it('shares ambient runtime, ALS store, and constructors across reloaded module copies', async () => {
@@ -528,6 +583,7 @@ describe('SsrDocument & DOM parity (pure Node)', () => {
   it('keeps server and client context providers separate and never reports isServer() === true for client-only browser context', () => {
     const g = globalThis as Record<string, unknown>;
     const prevWindowDesc = Object.getOwnPropertyDescriptor(g, 'window');
+    const prevServerProvider = getServerSsrContextProvider();
     Object.defineProperty(g, 'window', { value: {}, configurable: true, writable: true });
 
     try {
@@ -544,8 +600,52 @@ describe('SsrDocument & DOM parity (pure Node)', () => {
       expect(new SsrDocument().createElement('div')).toBeInstanceOf(SsrHtmlElement);
     } finally {
       setClientSsrContextProvider(undefined);
+      setServerSsrContextProvider(prevServerProvider);
       if (prevWindowDesc) Object.defineProperty(g, 'window', prevWindowDesc);
       else delete g.window;
     }
+  });
+
+  it('keeps globalThis.HTMLElement undefined outside SSR in pure Node and respects late global assignment', () => {
+    const g = globalThis as Record<string, unknown>;
+    const prevHtml = g.HTMLElement;
+    class LateHtmlElement {}
+
+    expect(typeof globalThis.HTMLElement).toBe('undefined');
+
+    let insideWithoutLate = false;
+    renderToString(() => {
+      insideWithoutLate = document.createElement('div') instanceof HTMLElement;
+      return div({ txt: 'pure' });
+    });
+    expect(insideWithoutLate).toBe(true);
+    expect(typeof globalThis.HTMLElement).toBe('undefined');
+
+    try {
+      g.HTMLElement = LateHtmlElement;
+      expect(globalThis.HTMLElement).toBe(LateHtmlElement);
+
+      let insideWithLate = false;
+      renderToString(() => {
+        insideWithLate = document.createElement('div') instanceof HTMLElement;
+        return div({ txt: 'late' });
+      });
+      expect(insideWithLate).toBe(true);
+      expect(globalThis.HTMLElement).toBe(LateHtmlElement);
+    } finally {
+      g.HTMLElement = prevHtml;
+    }
+    expect(typeof globalThis.HTMLElement).toBe('undefined');
+  });
+
+  it('re-registers server context provider in renderToString after setServerSsrContextProvider(undefined)', () => {
+    setServerSsrContextProvider(undefined);
+    let insideId = '';
+    renderToString(() => {
+      insideId = createId('recovered');
+      return div({ id: insideId });
+    });
+    expect(insideId).toBe('recovered-0');
+    expect(getServerSsrContextProvider()).toBeDefined();
   });
 });

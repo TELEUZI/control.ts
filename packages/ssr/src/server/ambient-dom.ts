@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-import { setServerSsrContextProvider } from '../shared/context';
+import { getServerSsrContextProvider, setServerSsrContextProvider } from '../shared/context';
 import {
   getAmbientRuntimeStore,
   SsrComment,
@@ -28,6 +28,25 @@ export function getActiveSsrDocument(): SsrDocument | undefined {
   return als.getStore();
 }
 
+const AMBIENT_GLOBALS = [
+  ['Node', SsrNode],
+  ['Element', SsrElement],
+  ['HTMLElement', SsrHtmlElement],
+  ['SVGElement', SsrSvgElement],
+  ['Comment', SsrComment],
+  ['Text', SsrText],
+] as const;
+
+function serverContextProvider() {
+  const doc = getActiveSsrDocument();
+  if (!doc) return undefined;
+  return {
+    isServer: true,
+    createId: (prefix?: string) => doc.createId(prefix),
+    runInBoundary: <T>(scope: string, render: () => T) => doc.runInBoundary(scope, render),
+  };
+}
+
 function installAmbientGlobal(name: string, ssrCtor: unknown): void {
   const g = globalThis as Record<string, unknown>;
   const desc = Object.getOwnPropertyDescriptor(g, name);
@@ -41,31 +60,39 @@ function installAmbientGlobal(name: string, ssrCtor: unknown): void {
   }
 
   const original = desc ? g[name] : undefined;
-  if (original === ssrCtor) {
-    return;
-  }
-
-  if (original !== undefined) {
-    let currentOriginal: unknown = original;
-    const getter = (): unknown => (getActiveSsrDocument() ? ssrCtor : currentOriginal);
-    globalGetters.set(name, getter);
-    Object.defineProperty(g, name, {
-      configurable: true,
-      enumerable: desc?.enumerable ?? false,
-      get: getter,
-      set(val: unknown) {
-        currentOriginal = val;
-      },
-    });
-    return;
-  }
-
+  let currentOriginal: unknown = original === ssrCtor ? undefined : original;
+  const getter = (): unknown => (getActiveSsrDocument() ? ssrCtor : currentOriginal);
+  globalGetters.set(name, getter);
   Object.defineProperty(g, name, {
-    value: ssrCtor,
     configurable: true,
-    writable: true,
     enumerable: desc?.enumerable ?? false,
+    get: getter,
+    set(val: unknown) {
+      currentOriginal = val;
+    },
   });
+}
+
+function isAmbientGlobalsActive(): boolean {
+  const g = globalThis as Record<string, unknown>;
+  for (const [name] of AMBIENT_GLOBALS) {
+    const desc = Object.getOwnPropertyDescriptor(g, name);
+    if (desc && desc.configurable === false) continue;
+    const installedGetter = globalGetters.get(name);
+    if (!installedGetter || desc?.get !== installedGetter) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isDocumentBridgeActive(): boolean {
+  const g = globalThis as Record<string, unknown>;
+  const desc = Object.getOwnPropertyDescriptor(g, 'document');
+  if (!desc || desc.configurable) {
+    return Boolean(runtimeStore.documentGetter && desc?.get === runtimeStore.documentGetter);
+  }
+  return runtimeStore.wrappedDocument === g.document;
 }
 
 function ensureDocumentBridge(): void {
@@ -140,26 +167,24 @@ function ensureDocumentBridge(): void {
  * Shares a single runtime across dual ESM/CJS module copies via `Symbol.for`.
  */
 export function ensureAmbientSsrDom(): void {
-  if (localInstalled) return;
+  const providerActive = getServerSsrContextProvider() !== undefined;
+  if (
+    localInstalled &&
+    runtimeStore.installed &&
+    providerActive &&
+    isDocumentBridgeActive() &&
+    isAmbientGlobalsActive()
+  ) {
+    return;
+  }
 
-  installAmbientGlobal('Node', SsrNode);
-  installAmbientGlobal('Element', SsrElement);
-  installAmbientGlobal('HTMLElement', SsrHtmlElement);
-  installAmbientGlobal('SVGElement', SsrSvgElement);
-  installAmbientGlobal('Comment', SsrComment);
-  installAmbientGlobal('Text', SsrText);
+  for (const [name, ctor] of AMBIENT_GLOBALS) {
+    installAmbientGlobal(name, ctor);
+  }
   ensureDocumentBridge();
 
-  if (!runtimeStore.installed) {
-    setServerSsrContextProvider(() => {
-      const doc = getActiveSsrDocument();
-      if (!doc) return undefined;
-      return {
-        isServer: true,
-        createId: (prefix?: string) => doc.createId(prefix),
-        runInBoundary: <T>(scope: string, render: () => T) => doc.runInBoundary(scope, render),
-      };
-    });
+  if (!runtimeStore.installed || !providerActive) {
+    setServerSsrContextProvider(serverContextProvider);
     runtimeStore.installed = true;
   }
 

@@ -1,6 +1,6 @@
 import { BaseComponent } from '@control.ts/control';
 import { div } from '@control.ts/min';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   escapeAttr,
@@ -340,5 +340,71 @@ describe('Document rendering, XSS hardening, and universal helpers', () => {
     expect(explicitMarkers).toContain('<title>Explicit</title>');
     expect(explicitMarkers).toContain('__CONTROL_SSR_DATA__');
     expect(explicitMarkers).toContain('<script type="module" src="/entry.js"></script>');
+  });
+
+  it('handles Turkish İ expansion, skips comments/script/style in findOpeningTag, and honors case-insensitive lang precedence', () => {
+    const template = [
+      '<!DOCTYPE html>',
+      '<!-- İstanbul <html lang="fake"> <body class="fake"> -->',
+      '<html lang="en">',
+      '<head>',
+      '<style>/* <body class="in-style"> */</style>',
+      '<script>const fake = "<html lang=\\"x\\"><body class=\\"in-script\\">";</script>',
+      '</head>',
+      '<body><!--ssr-outlet--></body>',
+      '</html>',
+    ].join('\n');
+
+    const doc = renderDocument({
+      template,
+      lang: 'fr',
+      html: '<p>ok</p>',
+      head: {
+        htmlAttrs: { LANG: 'de' },
+        bodyAttrs: { class: 'real-body' },
+      },
+    });
+
+    expect(doc).toContain('<html LANG="de">');
+    expect(doc).not.toContain('lang="fr"');
+    expect(doc).toContain('<body class="real-body">');
+    expect(doc).toContain('<!-- İstanbul <html lang="fake"> <body class="fake"> -->');
+    expect(doc).toContain('const fake = "<html lang=\\"x\\"><body class=\\"in-script\\">";');
+
+    const undefLangDoc = renderDocument({
+      template: '<html lang="en"><head></head><body><!--ssr-outlet--></body></html>',
+      lang: 'es',
+      html: '<p>hola</p>',
+      head: { htmlAttrs: { LANG: undefined } },
+    });
+    expect(undefLangDoc).toContain('<html lang="es">');
+  });
+
+  it('rejects empty or double-dash island names with RangeError before boundary construction', () => {
+    expect(() => renderIsland('', () => div({ txt: 'x' }))).toThrow(RangeError);
+    expect(() => renderIsland('hero--v2', () => div({ txt: 'x' }))).toThrow(RangeError);
+    expect(() => renderIsland('bad name', () => div({ txt: 'x' }))).toThrow(RangeError);
+  });
+
+  it('supports instanceof branding for SsrRedirectError and SsrNotFoundError across reloaded module copies', async () => {
+    let thrownRedirect: unknown;
+    let thrownNotFound: unknown;
+    try {
+      redirect('/target', 307);
+    } catch (err) {
+      thrownRedirect = err;
+    }
+    try {
+      notFound('missing');
+    } catch (err) {
+      thrownNotFound = err;
+    }
+
+    vi.resetModules();
+    const freshErrors = await import('../shared/errors.js');
+    expect(thrownRedirect).toBeInstanceOf(freshErrors.SsrRedirectError);
+    expect(thrownNotFound).toBeInstanceOf(freshErrors.SsrNotFoundError);
+    expect(new freshErrors.SsrRedirectError('/other')).toBeInstanceOf(SsrRedirectError);
+    expect(new freshErrors.SsrNotFoundError('gone')).toBeInstanceOf(SsrNotFoundError);
   });
 });

@@ -24,6 +24,10 @@ function getRegistry(): SsrContextRegistry {
   return registry;
 }
 
+export function getServerSsrContextProvider(): ContextProvider | undefined {
+  return getRegistry().serverProvider;
+}
+
 /**
  * Register the server-side SSR context provider (stored on `globalThis` via
  * `Symbol.for` so dual ESM/CJS module copies share one registry).

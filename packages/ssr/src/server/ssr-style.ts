@@ -40,7 +40,8 @@ function kebabToCamel(name: string): string {
   return name.replace(KEBAB_RE, (_, ch: string) => ch.toUpperCase());
 }
 
-function lowerVendorTwin(camelKey: string): string | undefined {
+function stylePropTwin(camelKey: string): string | undefined {
+  if (camelKey === 'cssFloat') return 'float';
   if (/^(?:Webkit|Moz|Ms)[A-Z]/.test(camelKey)) {
     return camelKey[0]!.toLowerCase() + camelKey.slice(1);
   }
@@ -72,6 +73,7 @@ function splitCssDeclarations(cssText: string): string[] {
       if (commentEnd === -1) {
         break;
       }
+      current += ' ';
       i = commentEnd + 1;
     } else if (ch === '(') {
       parenDepth++;
@@ -133,6 +135,11 @@ function extractImportantPriority(rawValue: string): { value: string; priority: 
   return { value: rawValue, priority: '' };
 }
 
+interface PriorityEntry {
+  value: string;
+  priority: 'important';
+}
+
 const CUSTOM_PROPS = Symbol('ssr.style.customProps');
 const PROP_PRIORITIES = Symbol('ssr.style.priorities');
 
@@ -144,11 +151,11 @@ const PROP_PRIORITIES = Symbol('ssr.style.priorities');
 export class SsrStyleDeclaration {
   [key: string]: unknown;
   private [CUSTOM_PROPS]: Map<string, string>;
-  private [PROP_PRIORITIES]: Map<string, string>;
+  private [PROP_PRIORITIES]: Map<string, PriorityEntry>;
 
   constructor() {
     this[CUSTOM_PROPS] = new Map<string, string>();
-    this[PROP_PRIORITIES] = new Map<string, string>();
+    this[PROP_PRIORITIES] = new Map<string, PriorityEntry>();
     Object.defineProperty(this, CUSTOM_PROPS, {
       enumerable: false,
       writable: false,
@@ -196,7 +203,7 @@ export class SsrStyleDeclaration {
     }
     const stringValue = String(value);
     if (typeof priority === 'string' && priority.toLowerCase() === 'important') {
-      this[PROP_PRIORITIES].set(normalized, 'important');
+      this[PROP_PRIORITIES].set(normalized, { value: stringValue, priority: 'important' });
     } else {
       this[PROP_PRIORITIES].delete(normalized);
     }
@@ -204,7 +211,7 @@ export class SsrStyleDeclaration {
       const camelKey = kebabToCamel(normalized);
       if (isSafeOwnStyleKey(camelKey)) {
         this[CUSTOM_PROPS].delete(normalized);
-        const twin = lowerVendorTwin(camelKey);
+        const twin = stylePropTwin(camelKey);
         if (twin && isSafeOwnStyleKey(twin)) {
           delete this[twin];
         }
@@ -225,7 +232,7 @@ export class SsrStyleDeclaration {
       const camelKey = kebabToCamel(normalized);
       if (isSafeOwnStyleKey(camelKey)) {
         delete this[camelKey];
-        const twin = lowerVendorTwin(camelKey);
+        const twin = stylePropTwin(camelKey);
         if (twin && isSafeOwnStyleKey(twin)) {
           delete this[twin];
         }
@@ -237,7 +244,33 @@ export class SsrStyleDeclaration {
   public getPropertyPriority(name: string): string {
     const normalized = normalizeStylePropName(name);
     if (!normalized) return '';
-    return this[PROP_PRIORITIES].get(normalized) ?? '';
+    const entry = this[PROP_PRIORITIES].get(normalized);
+    if (!entry) return '';
+    const currentValue = this.getPropertyValue(normalized);
+    if (!currentValue || currentValue !== entry.value) {
+      this[PROP_PRIORITIES].delete(normalized);
+      return '';
+    }
+    return entry.priority;
+  }
+
+  private getOwnStyleValue(camelKey: string): string | undefined {
+    const camelRaw = this[camelKey];
+    const hasCamel = camelRaw != null && camelRaw !== '' && typeof camelRaw !== 'function';
+    const twin = stylePropTwin(camelKey);
+    const twinSafe = twin !== undefined && isSafeOwnStyleKey(twin);
+    const twinRaw = twinSafe ? this[twin] : undefined;
+    const hasTwin = twinSafe && twinRaw != null && twinRaw !== '' && typeof twinRaw !== 'function';
+
+    if (hasCamel && hasTwin && twin !== undefined) {
+      const keys = Object.keys(this);
+      const camelIdx = keys.indexOf(camelKey);
+      const twinIdx = keys.indexOf(twin);
+      return String(twinIdx > camelIdx ? twinRaw : camelRaw);
+    }
+    if (hasCamel) return String(camelRaw);
+    if (hasTwin) return String(twinRaw);
+    return undefined;
   }
 
   public getPropertyValue(name: string): string {
@@ -248,12 +281,8 @@ export class SsrStyleDeclaration {
     if (!normalized.startsWith('--') && SIMPLE_KEBAB_RE.test(normalized)) {
       const camelKey = kebabToCamel(normalized);
       if (isSafeOwnStyleKey(camelKey)) {
-        const value = this[camelKey];
-        if (value != null) return String(value);
-        const twin = lowerVendorTwin(camelKey);
-        if (twin && isSafeOwnStyleKey(twin) && this[twin] != null) {
-          return String(this[twin]);
-        }
+        const ownValue = this.getOwnStyleValue(camelKey);
+        if (ownValue !== undefined) return ownValue;
       }
     }
     return '';
@@ -275,8 +304,13 @@ export class SsrStyleDeclaration {
     if (merged.size === 0) return '';
     const parts: string[] = [];
     for (const [key, value] of merged) {
-      const priority = this[PROP_PRIORITIES].get(key);
-      parts.push(priority ? `${key}: ${value} !${priority}` : `${key}: ${value}`);
+      const entry = this[PROP_PRIORITIES].get(key);
+      if (entry && entry.value === value) {
+        parts.push(`${key}: ${value} !${entry.priority}`);
+      } else {
+        if (entry) this[PROP_PRIORITIES].delete(key);
+        parts.push(`${key}: ${value}`);
+      }
     }
     return parts.join('; ');
   }
