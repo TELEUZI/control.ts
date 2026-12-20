@@ -14,6 +14,13 @@ describe('base path helpers', () => {
     expect(normalizeBase('/nested/app/')).toBe('/nested/app');
   });
 
+  it('trims long slash runs only at the boundaries of a base', () => {
+    const slashes = '/'.repeat(50_000);
+    expect(normalizeBase(slashes)).toBe('/');
+    const nested = 'app' + slashes + 'movies';
+    expect(normalizeBase(slashes + nested + slashes)).toBe('/' + nested);
+  });
+
   it('strips base on segment boundary only', () => {
     expect(stripBase('/movie-app', '/movie-app')).toBe('/');
     expect(stripBase('/movie-app/', '/movie-app/')).toBe('/');

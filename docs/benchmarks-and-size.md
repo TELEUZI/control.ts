@@ -28,7 +28,7 @@ Measured via `pnpm run check:size` (`scripts/check-bundle-size.mjs`, Vite produc
 | `div$` (`@control.ts/min`)                          |        6,080 |       2,202 |      2,400 | PASS   |
 | `button$ + Signal` (`@control.ts/signals`)          |       12,579 |       4,287 |      5,000 | PASS   |
 | `matchRoute` (`@control.ts/router/matcher`)         |          645 |         397 |        600 | PASS   |
-| `createRouter + defineRoute` (`@control.ts/router`) |        4,430 |       1,931 |      2,100 | PASS   |
+| `createRouter + defineRoute` (`@control.ts/router`) |        4,490 |       1,946 |      2,100 | PASS   |
 
 - **Tree-shaking check**: `div (@control.ts/min)` vs `div (@control.ts/min/element-tags)` delta is `+0 B` (limit `+32 B`).
 

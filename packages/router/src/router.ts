@@ -9,6 +9,7 @@ import {
   type RouteComponent,
   stripBase,
 } from './matcher';
+import { trimTrailingSlashes } from './path';
 import { createRouteDataCache } from './route-data-cache';
 
 export interface RouterFallbackContext {
@@ -70,7 +71,7 @@ export interface Router<TComponent extends Control = Control> {
 const DEFAULT_ORIGIN = 'http://localhost';
 
 function normalizeComparablePath(pathname: string): string {
-  return pathname.replace(/\/+$/, '') || '/';
+  return trimTrailingSlashes(pathname) || '/';
 }
 
 export function createRouter<TComponent extends Control = Control>(

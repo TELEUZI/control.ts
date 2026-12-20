@@ -1,5 +1,7 @@
 import type { Control } from '@control.ts/control';
 
+import { trimTrailingSlashes } from './path';
+
 type SplitPath<TPath extends string> = TPath extends `${infer Head}/${infer Tail}` ? Head | SplitPath<Tail> : TPath;
 
 type ExtractParamKey<TSegment extends string> = TSegment extends `:${infer Param}`
@@ -114,8 +116,9 @@ function safeDecode(segment: string): string {
 
 export function normalizeBase(base?: string): string {
   if (!base) return '/';
-  const trimmed = base.replace(/^\/+|\/+$/g, '');
-  return trimmed ? `/${trimmed}` : '/';
+  let start = 0;
+  while (base[start] === '/') start++;
+  return '/' + trimTrailingSlashes(base.slice(start));
 }
 
 /**

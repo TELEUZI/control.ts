@@ -99,7 +99,7 @@ All element and component factories are tree-shakable, so you only pay for the l
 | Managed `div$()` (`BaseComponent`, `@control.ts/min`)                                 |  6,080 B | 2,202 B |
 | Reactive `button$()` + `Signal` (`@control.ts/signals`, incl. `@preact/signals-core`) | 12,579 B | 4,287 B |
 | Route matcher `matchRoute()` (`@control.ts/router/matcher`)                           |    645 B |   397 B |
-| Core `createRouter()` + `defineRoute()` (`@control.ts/router`)                        |  4,430 B | 1,931 B |
+| Core `createRouter()` + `defineRoute()` (`@control.ts/router`)                        |  4,490 B | 1,946 B |
 
 Reproduce these measurements and verify bundle budgets locally with:
 

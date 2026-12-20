@@ -210,6 +210,15 @@ describe('createRouter', () => {
     router.destroy();
   });
 
+  it('ignores only trailing slashes when comparing long active paths', async () => {
+    const router = createRouter({ routes: [] });
+    const path = '/movies' + '/'.repeat(50_000) + 'details';
+    await router.navigate(path + '///');
+    expect(router.isActive(path, true)).toBe(true);
+    expect(router.isActive('/movies/details', true)).toBe(false);
+    router.destroy();
+  });
+
   it('supports initialNavigation: false and base path href/isActive', async () => {
     window.history.replaceState(null, '', '/movie-app/movies/42');
     const renderHome = vi.fn(() => new BaseComponent({ tag: 'div', txt: 'home' }));
