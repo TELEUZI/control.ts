@@ -4,3 +4,8 @@ packages:
 allowBuilds:
   '@parcel/watcher': true
   esbuild: true
+overrides:
+  css-what: '>=8.1.0'
+  immutable: '>=5.1.8'
+  semver@^7: '>=7.8.6'
+  undici@^7: '>=7.30.1'

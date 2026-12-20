@@ -133,7 +133,7 @@ addUser = <Id extends string>(
 Use `&` to add new type information while preserving existing:
 
 ```typescript
-TDatabase & { users: TDatabase['users'] & Record<Id, User> };
+TDatabase & { users: TDatabase['users'] & (Record<Id, User>) };
 ```
 
 ### 3. Cast in Terminal Methods

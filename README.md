@@ -97,7 +97,7 @@ All element and component factories are tree-shakable, so you only pay for the l
 | Plain `div()` (`@control.ts/min` or `@control.ts/min/element-tags`)                   |  1,088 B |   538 B |
 | Menu with `mount()` (`@control.ts/min`)                                               |  1,984 B |   935 B |
 | Managed `div$()` (`BaseComponent`, `@control.ts/min`)                                 |  6,080 B | 2,202 B |
-| Reactive `button$()` + `Signal` (`@control.ts/signals`, incl. `@preact/signals-core`) | 12,579 B | 4,287 B |
+| Reactive `button$()` + `Signal` (`@control.ts/signals`, incl. `@preact/signals-core`) | 12,624 B | 4,326 B |
 | Route matcher `matchRoute()` (`@control.ts/router/matcher`)                           |    645 B |   397 B |
 | Core `createRouter()` + `defineRoute()` (`@control.ts/router`)                        |  4,490 B | 1,946 B |
 
