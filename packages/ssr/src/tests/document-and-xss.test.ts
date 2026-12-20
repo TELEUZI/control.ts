@@ -1,0 +1,259 @@
+import { BaseComponent } from '@control.ts/control';
+import { div } from '@control.ts/min';
+import { describe, expect, it } from 'vitest';
+
+import {
+  escapeAttr,
+  escapeComment,
+  escapeHtml,
+  escapeRawText,
+  escapeScriptJson,
+  isValidAttrName,
+  isValidTagName,
+  lazy,
+  notFound,
+  redirect,
+  SsrNotFoundError,
+  SsrRedirectError,
+} from '../index';
+import {
+  renderDocument,
+  renderEventReplayScript,
+  renderHead,
+  renderIsland,
+  renderToString,
+  serializeSsrData,
+} from '../server';
+
+describe('Document rendering, XSS hardening, and universal helpers', () => {
+  it('escapes HTML text, attributes, comments, styles, and rejects invalid attribute names', () => {
+    expect(escapeHtml('<script>alert("x")</script> & ok')).toBe('&lt;script&gt;alert("x")&lt;/script&gt; &amp; ok');
+    expect(escapeAttr('a"b\'c<d>e&f')).toBe('a&quot;b&#39;c&lt;d&gt;e&amp;f');
+
+    const safeComment = escapeComment('x --> <script>alert(1)</script> --!> ---- -');
+    expect(safeComment).not.toContain('-->');
+    expect(safeComment).not.toContain('--!>');
+    expect(safeComment).not.toContain('--');
+
+    expect(isValidAttrName('data-user-id')).toBe(true);
+    expect(isValidAttrName('foo" onclick="alert(1)')).toBe(false);
+    expect(isValidAttrName('bad=name')).toBe(false);
+    expect(isValidAttrName('')).toBe(false);
+
+    const { html } = renderToString(() => {
+      const el = div({
+        txt: '<img src=x onerror=alert(1)>',
+        title: 'hi" onclick="alert(1)',
+        style: { color: 'red" onmouseover="alert(1)' },
+        onclick: () => {
+          throw new Error('must never serialize handler');
+        },
+      });
+      (el as unknown as Record<string, unknown>)._internalSecret = 'hidden';
+      el.setAttribute('bad"attr', 'evil');
+      return el;
+    });
+
+    expect(html).toBe(
+      '<div title="hi&quot; onclick=&quot;alert(1)" style="color: red&quot; onmouseover=&quot;alert(1)">&lt;img src=x onerror=alert(1)&gt;</div>',
+    );
+  });
+
+  it('escapes raw script/style text and JSON script payloads cleanly', () => {
+    const payload = {
+      xss: '</script><script>alert(1)</script><!--',
+      separators: 'line1\u2028line2\u2029line3',
+      amp: 'a & b',
+    };
+    const escaped = escapeScriptJson(JSON.stringify(payload));
+    expect(escaped).not.toContain('</script>');
+    expect(escaped).not.toContain('<');
+    expect(escaped).not.toContain('>');
+    expect(escaped).not.toContain('&');
+    expect(escaped).not.toContain('\u2028');
+    expect(escaped).not.toContain('\u2029');
+    expect(JSON.parse(escaped)).toEqual(payload);
+
+    const scriptTag = serializeSsrData(payload, { id: 'ssr-data' });
+    expect(scriptTag.startsWith('<script id="ssr-data" type="application/json">')).toBe(true);
+    expect(scriptTag.endsWith('</script>')).toBe(true);
+    expect(scriptTag.match(/<\/script>/gi)?.length).toBe(1);
+
+    const safeScript = escapeRawText('const s = "</SCRIPT><!--";', 'script');
+    expect(safeScript).not.toMatch(/<\/script/i);
+    expect(safeScript).not.toContain('<!--');
+
+    const safeStyle = escapeRawText('a::after { content: "</style><!--"; }', 'style');
+    expect(safeStyle).not.toMatch(/<\/style/i);
+    expect(safeStyle).not.toContain('<!--');
+  });
+
+  it('renders head tags, document shell immune to $&/$$ replacement patterns, and event replay script', () => {
+    const headHtml = renderHead({
+      title: 'A < B & C',
+      meta: [{ name: 'description', content: 'Quote "test"' }],
+      links: [{ rel: 'canonical', href: 'https://example.com/' }],
+      styles: [{ content: 'body { color: black; }</style>' }],
+      scripts: [{ attrs: { defer: true, 'data-x': '1' }, content: 'console.log("</script>");' }],
+      tags: [{ tag: 'meta', attrs: { property: 'og:title', content: 'OG' } }],
+    });
+    expect(headHtml).toContain('<title>A &lt; B &amp; C</title>');
+    expect(headHtml).toContain('<meta name="description" content="Quote &quot;test&quot;">');
+    expect(headHtml).toContain('<link rel="canonical" href="https://example.com/">');
+    expect(headHtml).toContain('<style>body { color: black; }<\\/style></style>');
+    expect(headHtml).toContain('<script defer data-x="1">console.log("<\\/script>");</script>');
+    expect(headHtml).toContain('<meta property="og:title" content="OG">');
+
+    const replay = renderEventReplayScript(['click', 'submit']);
+    expect(replay).toContain('__CONTROL_EVENT_QUEUE__');
+    expect(replay).toContain('["click","submit"]');
+    expect(renderEventReplayScript([])).toBe('');
+
+    const specialHtml = '<div>Price: $$100 and $& and $1</div>';
+    const doc = renderDocument({
+      html: specialHtml,
+      head: { title: 'Prices $&' },
+      data: { path: '/pricing', note: '$$ $&' },
+      eventReplay: ['click', 'submit'],
+      styles: ['/app.css'],
+      scripts: ['/entry.js'],
+    });
+    expect(doc).toContain(specialHtml);
+    expect(doc).toContain('<title>Prices $&amp;</title>');
+    expect(doc).toContain('__CONTROL_SSR_DATA__');
+    expect(doc).toContain('__CONTROL_EVENT_QUEUE__');
+    expect(doc).toContain('<link rel="stylesheet" href="/app.css">');
+    expect(doc).toContain('<script type="module" src="/entry.js"></script>');
+  });
+
+  it('supports redirect(), notFound(), and lazy() helpers', async () => {
+    expect(() => redirect('/new', 301)).toThrow(SsrRedirectError);
+    try {
+      redirect('/login');
+    } catch (error) {
+      expect(error).toBeInstanceOf(SsrRedirectError);
+      expect((error as SsrRedirectError).location).toBe('/login');
+      expect((error as SsrRedirectError).status).toBe(302);
+    }
+
+    expect(() => notFound('Gone')).toThrow(SsrNotFoundError);
+    try {
+      notFound();
+    } catch (error) {
+      expect(error).toBeInstanceOf(SsrNotFoundError);
+      expect((error as SsrNotFoundError).status).toBe(404);
+    }
+
+    let calls = 0;
+    const component = lazy(
+      async () => {
+        calls++;
+        return {
+          render: (label: string) => new BaseComponent({ tag: 'div', txt: label }),
+        };
+      },
+      (mod) => mod.render,
+    );
+
+    expect(component.isLoaded()).toBe(false);
+    expect(() => component.render('too-early')).toThrow(/preload/);
+
+    await Promise.all([component.preload(), component.preload()]);
+    expect(calls).toBe(1);
+    expect(component.isLoaded()).toBe(true);
+
+    const { html } = renderToString(() => component.render('ready'));
+    expect(html).toBe('<div>ready</div>');
+  });
+
+  it('validates tag names, attribute names with <, head tag allowlist, and island wrapper tags', () => {
+    expect(isValidAttrName('bad<name')).toBe(false);
+    expect(isValidTagName('div')).toBe(true);
+    expect(isValidTagName('my-widget')).toBe(true);
+    expect(isValidTagName('div onclick="x"')).toBe(false);
+    expect(isValidTagName('fe:blend', 'svg')).toBe(true);
+    expect(isValidTagName('fe:blend', 'html')).toBe(false);
+
+    expect(() =>
+      renderHead({
+        tags: [{ tag: 'img' as unknown as 'meta', attrs: { src: 'x', onerror: 'alert(1)' } }],
+      }),
+    ).toThrow(/Invalid head tag/);
+
+    expect(() => renderIsland('bad', () => div({}), { tag: 'input' })).toThrow(/Invalid island wrapper tag/);
+    expect(() => renderIsland('bad', () => div({}), { tag: 'br' })).toThrow(/Invalid island wrapper tag/);
+    expect(() => renderIsland('bad', () => div({}), { tag: 'script' })).toThrow(/Invalid island wrapper tag/);
+    expect(() => renderIsland('bad', () => div({}), { tag: 'textarea' })).toThrow(/Invalid island wrapper tag/);
+    expect(() => renderIsland('bad', () => div({}), { tag: 'title' })).toThrow(/Invalid island wrapper tag/);
+
+    expect(() => renderToString(() => document.createElement('div><script'))).toThrow(/Invalid tag name/);
+  });
+
+  it('uses single-pass template substitution immune to markers inside injected HTML and applies lang/head attrs on custom templates', () => {
+    const template = '<html lang="en"><head><meta charset="utf-8"></head><body><!--ssr-outlet--></body></html>';
+    const injectedHtml = '<pre>literal <!--ssr-data--> and <!--ssr-scripts--> and </body></pre>';
+    const doc = renderDocument({
+      template,
+      lang: 'fr',
+      html: injectedHtml,
+      head: { title: 'Bonjour', htmlAttrs: { dir: 'ltr' }, bodyAttrs: { class: 'app-shell' } },
+      data: { ok: true },
+      scripts: ['/client.js'],
+      eventReplay: ['click'],
+    });
+
+    expect(doc).toContain('<html dir="ltr" lang="fr">');
+    expect(doc).toContain('<body class="app-shell">');
+    expect(doc).toContain('<title>Bonjour</title>\n</head>');
+    expect(doc).toContain(injectedHtml);
+    expect(doc.endsWith('<script type="module" src="/client.js"></script>\n</body></html>')).toBe(true);
+
+    expect(() => renderDocument({ template: '<html><body></body></html>', html: '<p>x</p>' })).toThrow(/ssr-outlet/);
+  });
+
+  it('exposes cleanup stop hook and optional nonce in renderEventReplayScript', () => {
+    const script = renderEventReplayScript(['click', 'input'], { nonce: 'abc"123' });
+    expect(script).toContain('<script nonce="abc&quot;123">');
+    expect(script).toContain('window.__CONTROL_EVENT_REPLAY__={queue:q,stop:function()');
+    expect(script).toContain('document.removeEventListener');
+  });
+
+  it('clears pending promise and retries cleanly when lazy() rejects synchronously or asynchronously', async () => {
+    let attempts = 0;
+    const comp = lazy(
+      () => {
+        attempts++;
+        if (attempts === 1) {
+          throw new Error('sync load failure');
+        }
+        if (attempts === 2) {
+          return Promise.reject(new Error('async load failure'));
+        }
+        return Promise.resolve({ render: () => new BaseComponent({ tag: 'p', txt: 'recovered' }) });
+      },
+      (mod) => mod.render,
+    );
+
+    await expect(comp.preload()).rejects.toThrow('sync load failure');
+    await expect(comp.preload()).rejects.toThrow('async load failure');
+    await comp.preload();
+    expect(attempts).toBe(3);
+    expect(comp.isLoaded()).toBe(true);
+    expect(renderToString(() => comp.render()).html).toBe('<p>recovered</p>');
+  });
+
+  it('handles serializers returning undefined safely in serializeSsrData and renderIsland', () => {
+    const undefSerializer = {
+      stringify: () => undefined as unknown as string,
+      parse: JSON.parse,
+    };
+    const dataTag = serializeSsrData(undefined, { serializer: undefSerializer });
+    expect(dataTag).toBe('<script id="__CONTROL_SSR_DATA__" type="application/json">null</script>');
+
+    const island = renderIsland('empty-props', () => div({ txt: 'ok' }), {
+      props: { skipped: true },
+      serializer: undefSerializer,
+    });
+    expect(island.html).not.toContain('data-island-props');
+  });
+});
