@@ -2,7 +2,7 @@ import { execSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, rmSync } from 'node:fs';
 
-const packageDirs = ['control', 'min', 'signals', 'design-system'];
+const packageDirs = ['control', 'min', 'signals', 'router', 'design-system'];
 
 function checkTarget(files, target, label) {
   if (typeof target === 'string') {

@@ -53,6 +53,14 @@ Only the entrypoints listed in each package's `exports` map are part of the publ
 | `@control.ts/signals/dnd`            | Re-exported DnD helpers and controllers                                   |
 | `@control.ts/signals/dnd/dnd.css`    | Optional default drag-and-drop stylesheet                                 |
 
+### `@control.ts/router`
+
+| Import path                  | Purpose                                                                                                  |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `@control.ts/router`         | Core router (`createRouter`), DOM helpers (`createRouterOutlet`, `createRouterLink`, `attachRouterLink`) |
+| `@control.ts/router/matcher` | Pure isomorphic route matching, `defineRoute`, `resolveRoute`, and base-path helpers                     |
+| `@control.ts/router/signals` | Optional reactive adapter (`createSignalRouter`, `RouterOutlet$`, `RouterLink$`, `SignalRouter`)         |
+
 ## Lifecycle & Tree Ownership Guarantees
 
 ### Single-Parent Invariant
