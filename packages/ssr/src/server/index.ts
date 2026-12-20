@@ -7,9 +7,10 @@ export {
   isValidAttrName,
   isValidTagName,
 } from '../shared/escape';
+export type { RenderContext } from '../shared/types';
 export { ensureAmbientSsrDom, getActiveSsrDocument } from './ambient-dom';
 export { renderDocument, renderEventReplayScript, renderHead, serializeSsrData } from './document';
-export { renderIsland, renderToString, renderToStringAsync } from './render';
+export { createRenderContext, renderIsland, renderToString, renderToStringAsync } from './render';
 export {
   SsrClassList,
   SsrComment,

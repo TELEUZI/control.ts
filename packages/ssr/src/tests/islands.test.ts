@@ -2,9 +2,9 @@
 import { $, $$, button$, div$, input$, label$ } from '@control.ts/signals';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { hydrateIslands } from '../client';
+import { hydrateIslands, replayQueuedEvents } from '../client';
 import { createId } from '../index';
-import { renderEventReplayScript, renderIsland } from '../server';
+import { createRenderContext, renderEventReplayScript, renderIsland } from '../server';
 
 function resetGlobals(): void {
   const win = window as unknown as {
@@ -195,10 +195,13 @@ describe('hydrateIslands (@control.ts/ssr/client)', () => {
     btnA.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
     btnB.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
 
-    const ctrl = hydrateIslands({
-      a: () => makeCounter,
-      b: () => makeCounter,
-    });
+    const ctrl = hydrateIslands(
+      {
+        a: () => makeCounter,
+        b: () => makeCounter,
+      },
+      { replayEvents: replayQueuedEvents },
+    );
     expect(ctrl.hydrated.size).toBe(0);
 
     // Interact with island A: hydrates A and replays ONLY A's click.
@@ -347,7 +350,7 @@ describe('hydrateIslands (@control.ts/ssr/client)', () => {
     document.body.innerHTML = html;
     const btn = document.querySelector('button') as HTMLButtonElement;
 
-    const ctrl = hydrateIslands({ tap: () => makeInteractive });
+    const ctrl = hydrateIslands({ tap: () => makeInteractive }, { replayEvents: replayQueuedEvents });
     btn.dispatchEvent(new Event('pointerdown', { bubbles: true, cancelable: true }));
     expect(hits).toEqual(['pointerdown']);
 
@@ -362,8 +365,9 @@ describe('hydrateIslands (@control.ts/ssr/client)', () => {
       return div$({}, label$({ htmlFor: id, txt: 'Name' }), input$({ id, type: 'text' }));
     };
 
-    const first = renderIsland('Card', Card);
-    const second = renderIsland('Card', Card);
+    const ctx = createRenderContext();
+    const first = renderIsland('Card', Card, { context: ctx });
+    const second = renderIsland('Card', Card, { context: ctx });
     document.body.innerHTML = first.html + second.html;
 
     const inputs = Array.from(document.querySelectorAll<HTMLInputElement>('input'));
@@ -377,5 +381,70 @@ describe('hydrateIslands (@control.ts/ssr/client)', () => {
     expect(mismatches).toEqual([]);
     expect(document.querySelectorAll('[data-ch]').length).toBe(0);
     ctrl.destroy();
+  });
+
+  it('destroys and excludes an island if controller.destroy() is called during replayed events', async () => {
+    const scriptTag = renderEventReplayScript(['click']);
+    const tpl = document.createElement('template');
+    tpl.innerHTML = scriptTag;
+    new Function(tpl.content.querySelector('script')?.textContent ?? '')();
+
+    let cleanupCalls = 0;
+    const ctrlRef: { current?: ReturnType<typeof hydrateIslands> } = {};
+    const makeAsyncIsland = () => {
+      const btn = button$({
+        txt: 'Boom',
+        onclick: () => {
+          ctrlRef.current?.destroy();
+        },
+      });
+      btn.subscribe(() => {
+        cleanupCalls++;
+      });
+      return btn;
+    };
+
+    const { html } = renderIsland('self-destruct', makeAsyncIsland, { hydrate: 'load' });
+    cleanupCalls = 0;
+    document.body.innerHTML = html;
+    const btnEl = document.querySelector('button') as HTMLButtonElement;
+    btnEl.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+
+    ctrlRef.current = hydrateIslands(
+      { 'self-destruct': async () => makeAsyncIsland },
+      { replayEvents: replayQueuedEvents },
+    );
+
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(ctrlRef.current.hydrated.size).toBe(0);
+    expect(cleanupCalls).toBe(1);
+  });
+
+  it('keeps an island claimed if controller.stop() is called during hydration so subsequent hydrateIslands() will not double-hydrate it', () => {
+    let calls = 0;
+    const ctrlRef: { current?: ReturnType<typeof hydrateIslands> } = {};
+    const makeStopSelf = () => {
+      calls++;
+      ctrlRef.current?.stop();
+      return button$({ txt: 'Once' });
+    };
+
+    const { html } = renderIsland('stop-self', makeStopSelf, { hydrate: 'load' });
+    calls = 0;
+    document.body.innerHTML = html;
+
+    ctrlRef.current = hydrateIslands({ 'stop-self': () => makeStopSelf });
+    expect(calls).toBe(1);
+    expect(ctrlRef.current.hydrated.size).toBe(1);
+
+    const secondCtrl = hydrateIslands({ 'stop-self': () => makeStopSelf });
+    expect(secondCtrl.hydrated.size).toBe(0);
+    expect(calls).toBe(1);
+
+    ctrlRef.current.destroy();
+    secondCtrl.destroy();
   });
 });

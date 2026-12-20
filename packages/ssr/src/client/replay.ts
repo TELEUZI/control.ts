@@ -95,6 +95,46 @@ function getSubmitForm(target: Node, container: HTMLElement): HTMLFormElement | 
   return null;
 }
 
+function getCheckedRadio(radio: HTMLInputElement): HTMLInputElement | null {
+  if (!radio.name) return radio.checked ? radio : null;
+  if (radio.form) {
+    const elements = radio.form.elements;
+    for (let i = 0; i < elements.length; i++) {
+      const candidate = elements[i];
+      if (
+        candidate instanceof HTMLInputElement &&
+        candidate.type === 'radio' &&
+        candidate.name === radio.name &&
+        candidate.checked
+      ) {
+        return candidate;
+      }
+    }
+    return null;
+  }
+  const root = (typeof radio.getRootNode === 'function' ? radio.getRootNode() : radio.ownerDocument) as ParentNode;
+  const radios = root.querySelectorAll<HTMLInputElement>('input[type="radio"]');
+  for (let i = 0; i < radios.length; i++) {
+    const candidate = radios[i]!;
+    if (candidate.form === null && candidate.name === radio.name && candidate.checked) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+function addSkip<K>(map: Map<K, number>, key: K): void {
+  map.set(key, (map.get(key) ?? 0) + 1);
+}
+
+function consumeSkip<K>(map: Map<K, number>, key: K): boolean {
+  const count = map.get(key) ?? 0;
+  if (count <= 0) return false;
+  if (count === 1) map.delete(key);
+  else map.set(key, count - 1);
+  return true;
+}
+
 /**
  * Replay pre-hydration events recorded by `renderEventReplayScript()` whose
  * targets live inside `container`, leaving events for other unhydrated islands intact.
@@ -122,8 +162,9 @@ export function replayQueuedEvents(container: HTMLElement, options: ReplayQueued
   replay.queue.length = 0;
   replay.queue.push(...remaining);
 
-  const submittedForms = new Set<HTMLFormElement>();
-  const clickedCheckables = new Set<HTMLInputElement>();
+  const pendingSkipSubmits = new Map<HTMLFormElement, number>();
+  const pendingSkipInput = new Map<HTMLInputElement, number>();
+  const pendingSkipChange = new Map<HTMLInputElement, number>();
   let dispatched = 0;
 
   const prevPaused = replay.paused;
@@ -131,30 +172,73 @@ export function replayQueuedEvents(container: HTMLElement, options: ReplayQueued
   try {
     for (const { entry, target } of toReplay) {
       const { type } = entry;
-      if (type === 'submit' && target instanceof HTMLFormElement && submittedForms.has(target)) continue;
-      if (
-        (type === 'input' || type === 'change') &&
-        target instanceof HTMLInputElement &&
-        clickedCheckables.has(target)
-      ) {
-        continue;
-      }
+      if (type === 'submit' && target instanceof HTMLFormElement && consumeSkip(pendingSkipSubmits, target)) continue;
+      if (type === 'input' && target instanceof HTMLInputElement && consumeSkip(pendingSkipInput, target)) continue;
+      if (type === 'change' && target instanceof HTMLInputElement && consumeSkip(pendingSkipChange, target)) continue;
+
       if (type === 'click') {
         const form = getSubmitForm(target, container);
-        if (form) submittedForms.add(form);
-        if (
+        let nativeSubmitFired = false;
+        const onSubmit = (): void => {
+          nativeSubmitFired = true;
+        };
+        if (form) form.addEventListener('submit', onSubmit, true);
+
+        const isCheckable =
           target instanceof HTMLInputElement &&
           !target.disabled &&
-          (target.type === 'checkbox' || target.type === 'radio')
-        ) {
-          clickedCheckables.add(target);
-          if (target.type === 'checkbox') {
-            // Pre-hydration click already toggled .checked; flip before synthetic click so
-            // native activation lands back on the user's pre-hydration state for listeners.
-            target.checked = !target.checked;
+          (target.type === 'checkbox' || target.type === 'radio');
+        const checkable = isCheckable ? target : null;
+        let savedChecked = false;
+        let savedRadio: HTMLInputElement | null = null;
+        let nativeInputFired = false;
+        let nativeChangeFired = false;
+        const onInput = (): void => {
+          nativeInputFired = true;
+        };
+        const onChange = (): void => {
+          nativeChangeFired = true;
+        };
+
+        if (checkable) {
+          checkable.addEventListener('input', onInput, true);
+          checkable.addEventListener('change', onChange, true);
+          if (checkable.type === 'checkbox') {
+            savedChecked = checkable.checked;
+            checkable.checked = !savedChecked;
+          } else {
+            savedRadio = getCheckedRadio(checkable);
           }
         }
+
+        const event = createReplayEvent(entry);
+        try {
+          target.dispatchEvent(event);
+          dispatched++;
+        } finally {
+          if (form) {
+            form.removeEventListener('submit', onSubmit, true);
+            if (nativeSubmitFired || event.defaultPrevented) {
+              addSkip(pendingSkipSubmits, form);
+            }
+          }
+          if (checkable) {
+            checkable.removeEventListener('input', onInput, true);
+            checkable.removeEventListener('change', onChange, true);
+            if (checkable.type === 'checkbox') {
+              checkable.checked = savedChecked;
+            } else if (savedRadio) {
+              savedRadio.checked = true;
+            } else {
+              checkable.checked = false;
+            }
+            if (nativeInputFired || event.defaultPrevented) addSkip(pendingSkipInput, checkable);
+            if (nativeChangeFired || event.defaultPrevented) addSkip(pendingSkipChange, checkable);
+          }
+        }
+        continue;
       }
+
       target.dispatchEvent(createReplayEvent(entry));
       dispatched++;
     }

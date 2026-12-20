@@ -153,6 +153,7 @@ function isTagDelimiter(ch: string | undefined): boolean {
 
 function findOpeningTagEnd(input: string, afterName: number): number {
   let quote: string | null = null;
+  let afterEquals = false;
   for (let i = afterName; i < input.length; i++) {
     const ch = input[i]!;
     if (quote) {
@@ -161,10 +162,15 @@ function findOpeningTagEnd(input: string, afterName: number): number {
       }
       continue;
     }
-    if (ch === '"' || ch === "'") {
+    if (afterEquals && (ch === '"' || ch === "'")) {
       quote = ch;
+      afterEquals = false;
     } else if (ch === '>') {
       return i;
+    } else if (ch === '=') {
+      afterEquals = true;
+    } else if (!isAsciiWhitespace(ch)) {
+      afterEquals = false;
     }
   }
   return -1;
@@ -207,6 +213,50 @@ function skipIgnoredBlock(input: string, lt: number, target: string): number {
   return -1;
 }
 
+function isAsciiAlpha(code: number): boolean {
+  return (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a);
+}
+
+function skipOpeningTag(input: string, lt: number): number {
+  const len = input.length;
+  if (lt + 1 >= len || !isAsciiAlpha(input.charCodeAt(lt + 1))) return -1;
+  let i = lt + 2;
+  while (i < len && !isTagDelimiter(input[i])) i++;
+  if (i >= len) return len;
+  const openEnd = findOpeningTagEnd(input, i);
+  return openEnd === -1 ? len : openEnd + 1;
+}
+
+function findPlaceholder(input: string, placeholder: string): number {
+  const len = input.length;
+  let i = 0;
+
+  while (i < len) {
+    const lt = input.indexOf('<', i);
+    if (lt === -1) return -1;
+
+    if (input.startsWith(placeholder, lt)) {
+      return lt;
+    }
+
+    const skippedTo = skipIgnoredBlock(input, lt, '');
+    if (skippedTo !== -1) {
+      i = skippedTo;
+      continue;
+    }
+
+    const tagEnd = skipOpeningTag(input, lt);
+    if (tagEnd !== -1) {
+      i = tagEnd;
+      continue;
+    }
+
+    i = lt + 1;
+  }
+
+  return -1;
+}
+
 function findOpeningTag(input: string, tagName: string): OpeningTagMatch | null {
   const target = tagName.toLowerCase();
   const len = input.length;
@@ -226,7 +276,8 @@ function findOpeningTag(input: string, tagName: string): OpeningTagMatch | null 
       const afterName = lt + 1 + target.length;
       if (afterName >= len) return null;
       if (!isTagDelimiter(input[afterName])) {
-        i = afterName;
+        const tagEnd = skipOpeningTag(input, lt);
+        i = tagEnd !== -1 ? tagEnd : afterName;
         continue;
       }
 
@@ -237,6 +288,12 @@ function findOpeningTag(input: string, tagName: string): OpeningTagMatch | null 
         end: closeIdx + 1,
         rawAttrs: input.slice(afterName, closeIdx),
       };
+    }
+
+    const tagEnd = skipOpeningTag(input, lt);
+    if (tagEnd !== -1) {
+      i = tagEnd;
+      continue;
     }
 
     i = lt + 1;
@@ -272,6 +329,12 @@ function findClosingTag(input: string, tagName: string, options: { last?: boolea
           continue;
         }
       }
+    }
+
+    const tagEnd = skipOpeningTag(input, lt);
+    if (tagEnd !== -1) {
+      i = tagEnd;
+      continue;
     }
 
     i = lt + 1;
@@ -420,7 +483,7 @@ export function renderDocument(options: RenderDocumentOptions): string {
   }
 
   const headMarker = '<!--ssr-head-->';
-  const headIdx = template.indexOf(headMarker);
+  const headIdx = findPlaceholder(template, headMarker);
   if (headIdx !== -1) {
     patches.push({ start: headIdx, end: headIdx + headMarker.length, replacement: headHtml });
   } else if (headHtml) {
@@ -433,7 +496,7 @@ export function renderDocument(options: RenderDocumentOptions): string {
   }
 
   const outletMarker = '<!--ssr-outlet-->';
-  const outletIdx = template.indexOf(outletMarker);
+  const outletIdx = findPlaceholder(template, outletMarker);
   if (outletIdx !== -1) {
     patches.push({ start: outletIdx, end: outletIdx + outletMarker.length, replacement: options.html });
   } else if (isCustomTemplate) {
@@ -442,7 +505,7 @@ export function renderDocument(options: RenderDocumentOptions): string {
 
   const bodyFallbackParts: string[] = [];
   const dataMarker = '<!--ssr-data-->';
-  const dataIdx = template.indexOf(dataMarker);
+  const dataIdx = findPlaceholder(template, dataMarker);
   if (dataIdx !== -1) {
     patches.push({ start: dataIdx, end: dataIdx + dataMarker.length, replacement: dataHtml });
   } else if (dataHtml) {
@@ -450,7 +513,7 @@ export function renderDocument(options: RenderDocumentOptions): string {
   }
 
   const scriptsMarker = '<!--ssr-scripts-->';
-  const scriptsIdx = template.indexOf(scriptsMarker);
+  const scriptsIdx = findPlaceholder(template, scriptsMarker);
   if (scriptsIdx !== -1) {
     patches.push({ start: scriptsIdx, end: scriptsIdx + scriptsMarker.length, replacement: scriptsHtml });
   } else if (scriptsHtml) {

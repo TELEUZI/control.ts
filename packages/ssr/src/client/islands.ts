@@ -2,7 +2,8 @@ import type { Control } from '@control.ts/control';
 
 import { hydrationBoundary } from '../shared/context';
 import type { DataSerializer, IslandTrigger } from '../shared/types';
-import { destroyIfControl, hydrate, type HydrateOptions } from './hydrate';
+import { hydrate, type HydrateOptions } from './hydrate';
+import { destroyIfControl } from './hydration/session';
 
 export type IslandRenderer = (props: unknown) => Control | HTMLElement;
 
@@ -29,12 +30,6 @@ export interface IslandsController {
 const INTERACTION_EVENTS = ['pointerdown', 'focusin', 'keydown'] as const;
 const claimedIslands = new WeakSet<HTMLElement>();
 
-function parseIslandProps(el: HTMLElement, serializer?: DataSerializer): unknown {
-  const raw = el.getAttribute('data-island-props');
-  if (raw === null) return undefined;
-  return serializer ? serializer.parse(raw) : JSON.parse(raw);
-}
-
 function dequeueEvent(event: Event | undefined): void {
   if (!event || typeof window === 'undefined') return;
   const q = (window as unknown as { __CONTROL_EVENT_REPLAY__?: { queue?: unknown[] } }).__CONTROL_EVENT_REPLAY__?.queue;
@@ -45,25 +40,6 @@ function dequeueEvent(event: Event | undefined): void {
 
 function isInRoot(root: ParentNode, el: HTMLElement): boolean {
   return typeof (root as Node).contains === 'function' ? (root as Node).contains(el) : el.isConnected;
-}
-
-function hydrateElement(
-  el: HTMLElement,
-  name: string,
-  renderer: IslandRenderer,
-  options: HydrateIslandsOptions,
-  hydrated: Map<HTMLElement, Control | HTMLElement>,
-): void {
-  const props = parseIslandProps(el, options.serializer);
-  const scope = el.getAttribute('data-island-scope') ?? `i:${name}`;
-  const result = hydrate(el, () => hydrationBoundary(scope, () => renderer(props)), {
-    mismatchStrategy: options.mismatchStrategy,
-    onMismatch: options.onMismatch,
-    onFallback: options.onFallback,
-    document: options.document ?? el.ownerDocument,
-    stopEventReplay: false,
-  });
-  hydrated.set(el, result.app);
 }
 
 /**
@@ -79,13 +55,31 @@ export function hydrateIslands(
   const claimed = new Set<HTMLElement>();
   const cleanups: Array<() => void> = [];
   let stopped = false;
+  let destroyed = false;
+
+  const hydrateElement = (el: HTMLElement, name: string, renderer: IslandRenderer): void => {
+    if (destroyed) return;
+    const rawProps = el.getAttribute('data-island-props');
+    const props =
+      rawProps === null ? undefined : options.serializer ? options.serializer.parse(rawProps) : JSON.parse(rawProps);
+    const scope = el.getAttribute('data-island-scope') ?? `i:${name}`;
+    const result = hydrate(el, () => hydrationBoundary(scope, () => renderer(props)), {
+      ...options,
+      document: options.document ?? el.ownerDocument,
+      stopEventReplay: false,
+    });
+    if (destroyed) {
+      claimedIslands.delete(el);
+      destroyIfControl(result.app);
+      return;
+    }
+    claimedIslands.add(el);
+    hydrated.set(el, result.app);
+  };
 
   const reportError = (error: unknown, el: HTMLElement, name: string): void => {
-    if (options.onError) {
-      options.onError(error, el, name);
-    } else {
-      console.error(error);
-    }
+    if (options.onError) options.onError(error, el, name);
+    else console.error(error);
   };
 
   const nodes = root.querySelectorAll<HTMLElement>('[data-control-island]');
@@ -101,7 +95,7 @@ export function hydrateIslands(
 
     let started = false;
     const run = (inFlightEvent?: Event): void => {
-      if (started || stopped || !isInRoot(root, el)) return;
+      if (started || stopped || destroyed || !isInRoot(root, el)) return;
       started = true;
 
       let loaded: ReturnType<IslandLoader>;
@@ -112,10 +106,12 @@ export function hydrateIslands(
         return;
       }
 
+      if (stopped || destroyed) return;
+
       if (typeof loaded === 'function') {
         dequeueEvent(inFlightEvent);
         try {
-          hydrateElement(el, name, loaded, options, hydrated);
+          hydrateElement(el, name, loaded);
         } catch (error) {
           reportError(error, el, name);
         }
@@ -124,13 +120,13 @@ export function hydrateIslands(
 
       void Promise.resolve(loaded).then(
         (mod) => {
-          if (stopped || !isInRoot(root, el)) return;
+          if (stopped || destroyed || !isInRoot(root, el)) return;
           try {
             const renderer = typeof mod === 'function' ? mod : mod?.default;
             if (typeof renderer !== 'function') {
               throw new TypeError(`Island "${name}" did not resolve to a renderer function`);
             }
-            hydrateElement(el, name, renderer, options, hydrated);
+            hydrateElement(el, name, renderer);
           } catch (error) {
             reportError(error, el, name);
           }
@@ -213,6 +209,7 @@ export function hydrateIslands(
     hydrated,
     stop,
     destroy(): void {
+      destroyed = true;
       stop();
       let firstError: unknown;
       let hasError = false;

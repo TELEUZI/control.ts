@@ -1,7 +1,7 @@
 import type { Control } from '@control.ts/control';
 
 import { escapeAttr, isValidTagName } from '../shared/escape';
-import type { RenderIslandOptions, RenderToStringOptions, RenderToStringResult } from '../shared/types';
+import type { RenderContext, RenderIslandOptions, RenderToStringOptions, RenderToStringResult } from '../shared/types';
 import { getActiveSsrDocument, runWithSsrDocument, runWithSsrDocumentAsync } from './ambient-dom';
 import { HTML_VOID_TAGS, isValidBoundaryScope, SsrDocument, type SsrElement } from './ssr-dom';
 
@@ -10,10 +10,24 @@ type Renderable = Control | HTMLElement | SVGElement | SsrElement;
 interface ControlLike {
   readonly node: HTMLElement;
   destroy(): void;
-  unsubscribeAll(): void;
 }
 
-const standaloneIslandCounts = new Map<string, number>();
+const CONTROL_BRAND = /* @__PURE__ */ Symbol.for('control.ts/Control');
+
+/**
+ * Create a per-request render context for disambiguating repeated standalone
+ * `renderIsland()` calls without sharing global mutable state.
+ */
+export function createRenderContext(): RenderContext {
+  const counts = new Map<string, number>();
+  return {
+    nextIslandInstance(name: string): number {
+      const current = counts.get(name) ?? 0;
+      counts.set(name, current + 1);
+      return current;
+    },
+  };
+}
 
 const ISLAND_RAW_TEXT_TAGS = new Set([
   'script',
@@ -31,9 +45,8 @@ function isControlLike(value: unknown): value is ControlLike {
   return (
     typeof value === 'object' &&
     value !== null &&
-    'node' in value &&
-    typeof (value as { destroy?: unknown }).destroy === 'function' &&
-    typeof (value as { unsubscribeAll?: unknown }).unsubscribeAll === 'function'
+    (value as Record<symbol, unknown>)[CONTROL_BRAND] === true &&
+    typeof (value as { destroy?: unknown }).destroy === 'function'
   );
 }
 
@@ -57,20 +70,16 @@ function destroyIfControl(result: Renderable | undefined, shouldDestroy: boolean
   result.destroy();
 }
 
-function resolveIslandScope(name: string, instanceId: string | undefined): string {
+function resolveIslandScope(name: string, instanceId: string | undefined, context: RenderContext | undefined): string {
   if (instanceId !== undefined) {
     if (typeof instanceId !== 'string' || !isValidBoundaryScope(instanceId)) {
       throw new RangeError(`Invalid island instanceId: ${JSON.stringify(instanceId)}`);
     }
-    return `i:${name}:${instanceId}`;
+    return `i:${name}:x:${instanceId}`;
   }
-  const outerDoc = getActiveSsrDocument();
-  if (outerDoc) {
-    return `i:${name}:${outerDoc.nextIslandInstance(name)}`;
-  }
-  const index = standaloneIslandCounts.get(name) ?? 0;
-  standaloneIslandCounts.set(name, index + 1);
-  return `i:${name}:${index}`;
+  const source = context ?? getActiveSsrDocument();
+  const index = source ? source.nextIslandInstance(name) : 0;
+  return `i:${name}:a:${index}`;
 }
 
 /**
@@ -132,7 +141,7 @@ export async function renderToStringAsync(
 
 /**
  * Render an interactive island wrapped in `<tag data-control-island="..." data-hydrate="...">`
- * with a scoped hydration boundary (`i:<name>:<instance>`).
+ * with a scoped hydration boundary (`i:<name>:a:<index>` or `i:<name>:x:<instanceId>`).
  */
 export function renderIsland(
   name: string,
@@ -150,7 +159,7 @@ export function renderIsland(
     throw new Error(`Invalid island wrapper tag: ${JSON.stringify(rawTag)}`);
   }
 
-  const scope = resolveIslandScope(name, options.instanceId);
+  const scope = resolveIslandScope(name, options.instanceId, options.context);
   const hydrateMarkers = options.hydrateMarkers ?? true;
   const shouldDestroy = options.destroy ?? true;
 

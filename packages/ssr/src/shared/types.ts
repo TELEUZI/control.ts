@@ -61,6 +61,11 @@ export interface RenderToStringResult {
   nodeCount: number;
 }
 
+export interface RenderContext {
+  /** Allocate the next automatic instance index for an island name within this render context. */
+  nextIslandInstance(name: string): number;
+}
+
 export interface RenderIslandOptions {
   /** Hydration trigger strategy emitted in `data-hydrate`. Defaults to `'load'`. */
   hydrate?: IslandTrigger;
@@ -68,6 +73,8 @@ export interface RenderIslandOptions {
   media?: string;
   /** Optional explicit instance identifier to disambiguate repeated islands of the same name. */
   instanceId?: string;
+  /** Optional per-request context to disambiguate repeated standalone `renderIsland()` calls. */
+  context?: RenderContext;
   /** JSON-serializable props emitted in `data-island-props`. */
   props?: Record<string, unknown>;
   /** Wrapper element tag name. Defaults to `'div'`. */

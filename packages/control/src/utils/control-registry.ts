@@ -1,13 +1,13 @@
 import type { Control } from '../control';
 
-const controls = /* @__PURE__ */ new WeakSet<Control>();
+const CONTROL_BRAND = /* @__PURE__ */ Symbol.for('control.ts/Control');
 
 export function registerControl(control: Control): void {
-  controls.add(control);
+  (control as unknown as Record<symbol, boolean>)[CONTROL_BRAND] = true;
 }
 
 export function isControl(value: unknown): value is Control {
-  return typeof value === 'object' && value !== null && controls.has(value as Control);
+  return typeof value === 'object' && value !== null && (value as Record<symbol, unknown>)[CONTROL_BRAND] === true;
 }
 
 export function findControlByNode(root: Control, node: HTMLElement): Control | undefined {

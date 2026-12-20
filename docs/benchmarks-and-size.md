@@ -24,13 +24,13 @@ Measured via `pnpm run check:size` (`scripts/check-bundle-size.mjs`, Vite produc
 | --------------------------------------------------- | -----------: | ----------: | ---------: | ------ |
 | `div` (`@control.ts/min`)                           |        1,088 |         538 |        700 | PASS   |
 | `div` (`@control.ts/min/element-tags`)              |        1,088 |         538 |        700 | PASS   |
-| `menu + mount` (`@control.ts/min`)                  |        1,984 |         935 |      1,700 | PASS   |
-| `div$` (`@control.ts/min`)                          |        6,080 |       2,202 |      2,400 | PASS   |
-| `button$ + Signal` (`@control.ts/signals`)          |       12,624 |       4,326 |      5,000 | PASS   |
+| `menu + mount` (`@control.ts/min`)                  |        2,006 |         951 |      1,700 | PASS   |
+| `div$` (`@control.ts/min`)                          |        6,100 |       2,218 |      2,400 | PASS   |
+| `button$ + Signal` (`@control.ts/signals`)          |       12,644 |       4,335 |      5,000 | PASS   |
 | `matchRoute` (`@control.ts/router/matcher`)         |          645 |         397 |        600 | PASS   |
 | `createRouter + defineRoute` (`@control.ts/router`) |        4,490 |       1,946 |      2,100 | PASS   |
-| `hydrate` (`@control.ts/ssr/client`)                |       11,184 |       4,363 |      4,600 | PASS   |
-| `hydrateIslands` (`@control.ts/ssr/client`)         |       13,977 |       5,298 |      5,600 | PASS   |
+| `hydrate` (`@control.ts/ssr/client`)                |       11,866 |       4,585 |      4,600 | PASS   |
+| `hydrateIslands` (`@control.ts/ssr/client`)         |       14,627 |       5,554 |      5,600 | PASS   |
 
 - **Tree-shaking check**: `div (@control.ts/min)` vs `div (@control.ts/min/element-tags)` delta is `+0 B` (limit `+32 B`).
 

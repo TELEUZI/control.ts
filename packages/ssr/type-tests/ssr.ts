@@ -34,6 +34,8 @@ import {
   replayQueuedEvents,
 } from '@control.ts/ssr/client';
 import {
+  createRenderContext,
+  type RenderContext,
   renderDocument,
   renderEventReplayScript,
   renderHead,
@@ -82,10 +84,12 @@ void syncCount;
 const asyncResult = renderToStringAsync(async () => new BaseComponent({ tag: 'section', txt: 'async' }));
 void asyncResult;
 
+const renderCtx: RenderContext = createRenderContext();
 const islandResult = renderIsland('counter', () => new BaseComponent({ tag: 'button', txt: '0' }), {
   hydrate: trigger,
   props: { initial: 0 },
   serializer,
+  context: renderCtx,
 });
 void islandResult.html;
 
@@ -120,6 +124,7 @@ export function checkClientTypes(container: HTMLElement): void {
 
   const hydrateOpts: HydrateOptions = {
     mismatchStrategy: 'recover',
+    replayEvents: replayQueuedEvents,
     stopEventReplay: true,
     onMismatch: (list) => {
       void list[0]?.kind;

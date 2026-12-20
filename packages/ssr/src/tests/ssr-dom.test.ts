@@ -249,12 +249,14 @@ describe('SsrDocument & DOM parity (pure Node)', () => {
       props: { label: 'Clicks "here" & <now>', initial: 5 },
     });
 
-    expect(html).toContain('<div data-control-island="counter" data-island-scope="i:counter:0" data-hydrate="visible"');
+    expect(html).toContain(
+      '<div data-control-island="counter" data-island-scope="i:counter:a:0" data-hydrate="visible"',
+    );
     expect(html).toContain('data-hydrate-media="(min-width: 768px)"');
     expect(html).toContain(
       'data-island-props="{&quot;label&quot;:&quot;Clicks \\&quot;here\\&quot; &amp; &lt;now&gt;&quot;,&quot;initial&quot;:5}"',
     );
-    expect(html).toContain('<button data-ch="i:counter:0:0">0</button>');
+    expect(html).toContain('<button data-ch="i:counter:a:0:0">0</button>');
   });
 
   it('generates unique scopes and IDs for repeated islands (per-document, standalone, and explicit instanceId)', () => {
@@ -270,26 +272,27 @@ describe('SsrDocument & DOM parity (pure Node)', () => {
         const second = renderIsland('Card', buildCard);
         wrapper.setAttribute('data-first', first.html);
         wrapper.setAttribute('data-second', second.html);
-        expect(first.html).toContain('data-island-scope="i:Card:0"');
-        expect(first.html).toContain('id="i:Card:0:field-0"');
-        expect(second.html).toContain('data-island-scope="i:Card:1"');
-        expect(second.html).toContain('id="i:Card:1:field-0"');
+        expect(first.html).toContain('data-island-scope="i:Card:a:0"');
+        expect(first.html).toContain('id="i:Card:a:0:field-0"');
+        expect(second.html).toContain('data-island-scope="i:Card:a:1"');
+        expect(second.html).toContain('id="i:Card:a:1:field-0"');
         return wrapper;
       },
       { hydrate: true },
     );
     expect(inDoc.html).toContain('data-first=');
 
+    // Standalone calls without context are pure/deterministic.
     const s1 = renderIsland('StandaloneCard', buildCard).html;
     const s2 = renderIsland('StandaloneCard', buildCard).html;
-    expect(s1).toContain('data-island-scope="i:StandaloneCard:0"');
-    expect(s1).toContain('id="i:StandaloneCard:0:field-0"');
-    expect(s2).toContain('data-island-scope="i:StandaloneCard:1"');
-    expect(s2).toContain('id="i:StandaloneCard:1:field-0"');
+    expect(s1).toContain('data-island-scope="i:StandaloneCard:a:0"');
+    expect(s1).toContain('id="i:StandaloneCard:a:0:field-0"');
+    expect(s2).toContain('data-island-scope="i:StandaloneCard:a:0"');
+    expect(s2).toContain('id="i:StandaloneCard:a:0:field-0"');
 
     const explicit = renderIsland('StandaloneCard', buildCard, { instanceId: 'hero' }).html;
-    expect(explicit).toContain('data-island-scope="i:StandaloneCard:hero"');
-    expect(explicit).toContain('id="i:StandaloneCard:hero:field-0"');
+    expect(explicit).toContain('data-island-scope="i:StandaloneCard:x:hero"');
+    expect(explicit).toContain('id="i:StandaloneCard:x:hero:field-0"');
     expect(() => renderIsland('StandaloneCard', buildCard, { instanceId: 'bad scope' })).toThrow(RangeError);
   });
 

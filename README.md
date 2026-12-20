@@ -95,13 +95,13 @@ All element and component factories are tree-shakable, so you only pay for the l
 | Scenario                                                                              | Minified | Gzipped |
 | ------------------------------------------------------------------------------------- | -------: | ------: |
 | Plain `div()` (`@control.ts/min` or `@control.ts/min/element-tags`)                   |  1,088 B |   538 B |
-| Menu with `mount()` (`@control.ts/min`)                                               |  1,984 B |   935 B |
-| Managed `div$()` (`BaseComponent`, `@control.ts/min`)                                 |  6,080 B | 2,202 B |
-| Reactive `button$()` + `Signal` (`@control.ts/signals`, incl. `@preact/signals-core`) | 12,624 B | 4,326 B |
+| Menu with `mount()` (`@control.ts/min`)                                               |  2,006 B |   951 B |
+| Managed `div$()` (`BaseComponent`, `@control.ts/min`)                                 |  6,100 B | 2,218 B |
+| Reactive `button$()` + `Signal` (`@control.ts/signals`, incl. `@preact/signals-core`) | 12,644 B | 4,335 B |
 | Route matcher `matchRoute()` (`@control.ts/router/matcher`)                           |    645 B |   397 B |
 | Core `createRouter()` + `defineRoute()` (`@control.ts/router`)                        |  4,490 B | 1,946 B |
-| Client hydration `hydrate()` (`@control.ts/ssr/client`)                               | 11,184 B | 4,363 B |
-| Island orchestrator `hydrateIslands()` (`@control.ts/ssr/client`)                     | 13,977 B | 5,298 B |
+| Client hydration `hydrate()` (`@control.ts/ssr/client`)                               | 11,866 B | 4,585 B |
+| Island orchestrator `hydrateIslands()` (`@control.ts/ssr/client`)                     | 14,627 B | 5,554 B |
 
 Reproduce these measurements and verify bundle budgets locally with:
 

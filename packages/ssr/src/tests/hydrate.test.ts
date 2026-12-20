@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
-import { BaseComponent, div, input, label, option, select, table, td, tr } from '@control.ts/min';
-import { $, $$, button$, div$, span$, syncKeyedList } from '@control.ts/signals';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+
+import { mount } from '@control.ts/control/mount';
+import { BaseComponent, div, input, label, option, select } from '@control.ts/min';
+import { $, $$, button$, div$, span$, syncKeyedList, table$, tbody$, td$, tr$ } from '@control.ts/signals';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { hydrate, HydrationMismatchError, readSsrData, replayQueuedEvents } from '../client';
@@ -283,21 +287,76 @@ describe('hydrate (@control.ts/ssr/client)', () => {
     client.list.destroy();
   });
 
-  it('handles HTML5 implicit <tbody> insertion cleanly', () => {
-    const build = () => table({}, tr({}, td({ txt: 'Cell' })));
-    const { html } = renderToString(build, { hydrate: true });
-    const container = createContainer(html);
-    const serverTable = container.querySelector('table') as HTMLTableElement;
-    const serverTr = container.querySelector('tr');
-    const serverTd = container.querySelector('td');
+  it('rejects implicit <tbody> ownership mismatch and hydrates explicit <tbody> cleanly', () => {
+    let cleanupCalls = 0;
+    const buildImplicit = () => {
+      const row = tr$({}, td$({ txt: 'A' }));
+      row.subscribe(() => {
+        cleanupCalls++;
+      });
+      const tbl = table$({}, row);
+      return { tbl, row };
+    };
 
-    expect(container.querySelector('tbody')).not.toBeNull();
-    const result = hydrate(container, build);
-    expect(result.hydrated).toBe(true);
-    expect(result.mismatches).toEqual([]);
-    expect(serverTable.tBodies[0]?.rows.length).toBe(1);
-    expect(container.querySelector('tr')).toBe(serverTr);
-    expect(container.querySelector('td')).toBe(serverTd);
+    const { html: implicitHtml } = renderToString(() => buildImplicit().tbl, { hydrate: true });
+    cleanupCalls = 0;
+    const implicitContainer = createContainer(implicitHtml);
+    expect(implicitContainer.querySelector('tbody')).not.toBeNull();
+
+    // Default 'recover' falls back cleanly so ownership & destroy() stay intact.
+    let recoveredRow!: ReturnType<typeof tr$>;
+    const recovered = hydrate(implicitContainer, () => {
+      const built = buildImplicit();
+      recoveredRow = built.row;
+      return built.tbl;
+    });
+    expect(recovered.hydrated).toBe(false);
+    expect(recovered.mismatches.some((m) => m.kind === 'unexpected-child')).toBe(true);
+    expect(recoveredRow.parent).toBe(recovered.app);
+    const cleanupsAfterPartialDestroy = cleanupCalls;
+    expect(cleanupsAfterPartialDestroy).toBe(1);
+    recovered.app.destroy();
+    expect(cleanupCalls).toBe(2);
+
+    // 'throw' rejects implicit <tbody> ownership mismatch with HydrationMismatchError.
+    const throwContainer = createContainer(implicitHtml);
+    expect(() => hydrate(throwContainer, () => buildImplicit().tbl, { mismatchStrategy: 'throw' })).toThrow(
+      HydrationMismatchError,
+    );
+
+    // Explicit <tbody> hydrates cleanly with full ownership and destroy() propagation.
+    let explicitCleanups = 0;
+    const buildExplicit = () => {
+      const row = tr$({}, td$({ txt: 'A' }));
+      row.subscribe(() => {
+        explicitCleanups++;
+      });
+      const body = tbody$({}, row);
+      body.subscribe(() => {
+        explicitCleanups++;
+      });
+      const tbl = table$({}, body);
+      return { tbl, body, row };
+    };
+    const { html: explicitHtml } = renderToString(() => buildExplicit().tbl, { hydrate: true });
+    explicitCleanups = 0;
+    const explicitContainer = createContainer(explicitHtml);
+    const serverTr = explicitContainer.querySelector('tr');
+    const serverTbody = explicitContainer.querySelector('tbody');
+
+    let clientExplicit!: ReturnType<typeof buildExplicit>;
+    const explicitResult = hydrate(explicitContainer, () => {
+      clientExplicit = buildExplicit();
+      return clientExplicit.tbl;
+    });
+    expect(explicitResult.hydrated).toBe(true);
+    expect(explicitResult.mismatches).toEqual([]);
+    expect(explicitContainer.querySelector('tbody')).toBe(serverTbody);
+    expect(explicitContainer.querySelector('tr')).toBe(serverTr);
+    expect(clientExplicit.row.parent).toBe(clientExplicit.body);
+    expect(clientExplicit.body.parent).toBe(clientExplicit.tbl);
+    clientExplicit.tbl.destroy();
+    expect(explicitCleanups).toBe(2);
   });
 
   it('guards appendChild adoption, avoids duplicating text in append(), and protects deep textContent subtrees', () => {
@@ -317,41 +376,27 @@ describe('hydrate (@control.ts/ssr/client)', () => {
     expect(container.querySelector('span')).toBe(serverSpan);
     expect(container.textContent).toBe('Hello World');
 
-    // appendChild adoption (including implicit <tbody> inside <table>)
-    const buildTable = () => {
-      const tbl = document.createElement('table');
-      const row = document.createElement('tr');
-      const cell = document.createElement('td');
-      cell.textContent = 'Cell';
-      row.appendChild(cell);
-      tbl.appendChild(row);
-      return tbl;
-    };
-    const tableHtml = renderToString(buildTable, { hydrate: true }).html;
-    const tableContainer = createContainer(tableHtml);
-    const serverTable = tableContainer.querySelector('table') as HTMLTableElement;
-    const serverRow = tableContainer.querySelector('tr') as HTMLTableRowElement;
-    const r2 = hydrate(tableContainer, buildTable);
-    expect(r2.hydrated).toBe(true);
-    expect(r2.mismatches).toEqual([]);
-    expect(serverTable.tBodies[0]?.rows.length).toBe(1);
-    expect(serverTable.tBodies[0]?.rows[0]).toBe(serverRow);
-
-    // Unmarked wrapper (implicit <tbody>) around [data-ch] must not be wiped by textContent setter
-    const deepContainer = createContainer(tableHtml);
-    const deepRow = deepContainer.querySelector('tr');
+    // Deep textContent setter must not wipe nested [data-ch] descendants
+    const deepHtml = renderToString(
+      () => {
+        const root = div({});
+        const child = span$({ txt: 'Keep' });
+        root.append(child.node);
+        return root;
+      },
+      { hydrate: true },
+    ).html;
+    const deepContainer = createContainer(deepHtml);
+    const deepSpan = deepContainer.querySelector('span');
     const r3 = hydrate(deepContainer, () => {
-      const tbl = document.createElement('table');
-      tbl.textContent = 'Note';
-      const row = document.createElement('tr');
-      const cell = document.createElement('td');
-      cell.textContent = 'Cell';
-      row.appendChild(cell);
-      tbl.appendChild(row);
-      return tbl;
+      const root = div({});
+      root.textContent = 'Note';
+      const child = span$({ txt: 'Keep' });
+      root.append(child.node);
+      return root;
     });
     expect(r3.hydrated).toBe(true);
-    expect(deepContainer.querySelector('tr')).toBe(deepRow);
+    expect(deepContainer.querySelector('span')).toBe(deepSpan);
   });
 
   it('allows multiple writes to untouched inputs and preserves pre-hydration <select> choices', () => {
@@ -464,7 +509,7 @@ describe('hydrate (@control.ts/ssr/client)', () => {
 
     // Unmarked fallback stops global replay
     const unmarked = createContainer('<p>Static</p>');
-    const fallbackRes = hydrate(unmarked, () => div({ txt: 'Fresh' }));
+    const fallbackRes = hydrate(unmarked, () => div({ txt: 'Fresh' }), { replayEvents: replayQueuedEvents });
     expect(fallbackRes.hydrated).toBe(false);
     const replayHandle = (
       window as unknown as { __CONTROL_EVENT_REPLAY__?: { queue: Event[]; paused: boolean; stop: () => void } }
@@ -501,11 +546,15 @@ describe('hydrate (@control.ts/ssr/client)', () => {
     expect(cb.checked).toBe(true);
 
     const seenChecked: boolean[] = [];
-    hydrate(cbContainer, () => {
-      const el = input({ type: 'checkbox', checked: false });
-      el.addEventListener('click', () => seenChecked.push(el.checked));
-      return el;
-    });
+    hydrate(
+      cbContainer,
+      () => {
+        const el = input({ type: 'checkbox', checked: false });
+        el.addEventListener('click', () => seenChecked.push(el.checked));
+        return el;
+      },
+      { replayEvents: replayQueuedEvents },
+    );
     expect(seenChecked).toEqual([true]);
     expect(cb.checked).toBe(true);
   });
@@ -708,19 +757,23 @@ describe('hydrate (@control.ts/ssr/client)', () => {
     serverForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
 
     const events: string[] = [];
-    const result = hydrate(container, () => {
-      const form = document.createElement('form');
-      form.addEventListener('submit', (e) => {
-        e.preventDefault();
-        events.push('submit');
-      });
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.textContent = 'Go';
-      btn.addEventListener('click', () => events.push('click'));
-      form.append(btn);
-      return form;
-    });
+    const result = hydrate(
+      container,
+      () => {
+        const form = document.createElement('form');
+        form.addEventListener('submit', (e) => {
+          e.preventDefault();
+          events.push('submit');
+        });
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = 'Go';
+        btn.addEventListener('click', () => events.push('click'));
+        form.append(btn);
+        return form;
+      },
+      { replayEvents: replayQueuedEvents },
+    );
 
     expect(result.hydrated).toBe(true);
     expect(events).toEqual(['click', 'submit']);
@@ -758,61 +811,65 @@ describe('hydrate (@control.ts/ssr/client)', () => {
     ).html;
 
     const formContainer = createContainer(formHtml);
-    const serverForm = formContainer.querySelector('form') as HTMLFormElement;
     const serverSubmitBtn = formContainer.querySelectorAll('button')[0]!;
     serverSubmitBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-    serverForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
 
     const formEvents: string[] = [];
-    hydrate(formContainer, () => {
-      const form = document.createElement('form');
-      form.addEventListener('submit', (e) => {
-        e.preventDefault();
-        formEvents.push('submit');
-      });
-      const submitBtn = document.createElement('button');
-      submitBtn.type = 'submit';
-      submitBtn.textContent = 'Send';
-      submitBtn.addEventListener('click', () => formEvents.push('click'));
-      const defaultSubmitBtn = document.createElement('button');
-      defaultSubmitBtn.textContent = 'DefaultSend';
-      const inputSubmit = document.createElement('input');
-      inputSubmit.type = 'submit';
-      form.append(submitBtn, defaultSubmitBtn, inputSubmit);
-      return form;
-    });
+    hydrate(
+      formContainer,
+      () => {
+        const form = document.createElement('form');
+        form.addEventListener('submit', (e) => {
+          e.preventDefault();
+          formEvents.push('submit');
+        });
+        const submitBtn = document.createElement('button');
+        submitBtn.type = 'submit';
+        submitBtn.textContent = 'Send';
+        submitBtn.addEventListener('click', () => formEvents.push('click'));
+        const defaultSubmitBtn = document.createElement('button');
+        defaultSubmitBtn.textContent = 'DefaultSend';
+        const inputSubmit = document.createElement('input');
+        inputSubmit.type = 'submit';
+        form.append(submitBtn, defaultSubmitBtn, inputSubmit);
+        return form;
+      },
+      { replayEvents: replayQueuedEvents },
+    );
     expect(formEvents).toEqual(['click', 'submit']);
 
     // Even when click calls preventDefault(), queued submit for that form is skipped
     resetEventReplay();
     runScriptTag(renderEventReplayScript(['click', 'submit']));
     const preventedContainer = createContainer(formHtml);
-    const preventedForm = preventedContainer.querySelector('form') as HTMLFormElement;
     const preventedBtn = preventedContainer.querySelectorAll('button')[1]!; // implicit submit
     preventedBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-    preventedForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
 
     const preventedEvents: string[] = [];
-    hydrate(preventedContainer, () => {
-      const form = document.createElement('form');
-      form.addEventListener('submit', (e) => {
-        e.preventDefault();
-        preventedEvents.push('submit');
-      });
-      const submitBtn = document.createElement('button');
-      submitBtn.type = 'submit';
-      submitBtn.textContent = 'Send';
-      const defaultSubmitBtn = document.createElement('button');
-      defaultSubmitBtn.textContent = 'DefaultSend';
-      defaultSubmitBtn.addEventListener('click', (e) => {
-        e.preventDefault();
-        preventedEvents.push('click-prevented');
-      });
-      const inputSubmit = document.createElement('input');
-      inputSubmit.type = 'submit';
-      form.append(submitBtn, defaultSubmitBtn, inputSubmit);
-      return form;
-    });
+    hydrate(
+      preventedContainer,
+      () => {
+        const form = document.createElement('form');
+        form.addEventListener('submit', (e) => {
+          e.preventDefault();
+          preventedEvents.push('submit');
+        });
+        const submitBtn = document.createElement('button');
+        submitBtn.type = 'submit';
+        submitBtn.textContent = 'Send';
+        const defaultSubmitBtn = document.createElement('button');
+        defaultSubmitBtn.textContent = 'DefaultSend';
+        defaultSubmitBtn.addEventListener('click', (e) => {
+          e.preventDefault();
+          preventedEvents.push('click-prevented');
+        });
+        const inputSubmit = document.createElement('input');
+        inputSubmit.type = 'submit';
+        form.append(submitBtn, defaultSubmitBtn, inputSubmit);
+        return form;
+      },
+      { replayEvents: replayQueuedEvents },
+    );
     expect(preventedEvents).toEqual(['click-prevented']);
 
     // 2. Checkbox click + queued input/change fires input and change at most once
@@ -830,29 +887,29 @@ describe('hydrate (@control.ts/ssr/client)', () => {
     const serverCb = checkContainer.querySelector('input[type="checkbox"]') as HTMLInputElement;
     const serverRadio = checkContainer.querySelector('input[type="radio"]') as HTMLInputElement;
     serverCb.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-    serverCb.dispatchEvent(new Event('input', { bubbles: true }));
-    serverCb.dispatchEvent(new Event('change', { bubbles: true }));
     serverRadio.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-    serverRadio.dispatchEvent(new Event('input', { bubbles: true }));
-    serverRadio.dispatchEvent(new Event('change', { bubbles: true }));
 
     const cbLog: string[] = [];
     const radioLog: string[] = [];
-    hydrate(checkContainer, () => {
-      const cb = input({ type: 'checkbox', checked: false });
-      cb.addEventListener('click', () => cbLog.push('click'));
-      cb.addEventListener('input', () => cbLog.push('input'));
-      cb.addEventListener('change', () => cbLog.push('change'));
-      const r = input({ type: 'radio', name: 'g', checked: false });
-      r.addEventListener('click', () => radioLog.push('click'));
-      r.addEventListener('input', () => radioLog.push('input'));
-      r.addEventListener('change', () => radioLog.push('change'));
-      return div({}, cb, r);
-    });
-    expect(cbLog.filter((e) => e === 'input').length).toBeLessThanOrEqual(1);
-    expect(cbLog.filter((e) => e === 'change').length).toBeLessThanOrEqual(1);
-    expect(radioLog.filter((e) => e === 'input').length).toBeLessThanOrEqual(1);
-    expect(radioLog.filter((e) => e === 'change').length).toBeLessThanOrEqual(1);
+    hydrate(
+      checkContainer,
+      () => {
+        const cb = input({ type: 'checkbox', checked: false });
+        cb.addEventListener('click', () => cbLog.push('click'));
+        cb.addEventListener('input', () => cbLog.push('input'));
+        cb.addEventListener('change', () => cbLog.push('change'));
+        const r = input({ type: 'radio', name: 'g', checked: false });
+        r.addEventListener('click', () => radioLog.push('click'));
+        r.addEventListener('input', () => radioLog.push('input'));
+        r.addEventListener('change', () => radioLog.push('change'));
+        return div({}, cb, r);
+      },
+      { replayEvents: replayQueuedEvents },
+    );
+    expect(cbLog.filter((e) => e === 'input').length).toBe(1);
+    expect(cbLog.filter((e) => e === 'change').length).toBe(1);
+    expect(radioLog.filter((e) => e === 'input').length).toBe(1);
+    expect(radioLog.filter((e) => e === 'change').length).toBe(1);
     expect(serverCb.checked).toBe(true);
     expect(serverRadio.checked).toBe(true);
   });
@@ -1014,13 +1071,17 @@ describe('hydrate (@control.ts/ssr/client)', () => {
     let seenMouse: MouseEvent | undefined;
     let seenInput: InputEvent | undefined;
 
-    hydrate(container, () => {
-      const el = input({ type: 'text' });
-      el.addEventListener('keydown', (e) => (seenKey = e));
-      el.addEventListener('click', (e) => (seenMouse = e));
-      el.addEventListener('input', (e) => (seenInput = e as InputEvent));
-      return el;
-    });
+    hydrate(
+      container,
+      () => {
+        const el = input({ type: 'text' });
+        el.addEventListener('keydown', (e) => (seenKey = e));
+        el.addEventListener('click', (e) => (seenMouse = e));
+        el.addEventListener('input', (e) => (seenInput = e as InputEvent));
+        return el;
+      },
+      { replayEvents: replayQueuedEvents },
+    );
 
     expect(seenKey).toBeInstanceOf(KeyboardEvent);
     expect(seenKey?.key).toBe('Enter');
@@ -1065,6 +1126,504 @@ describe('hydrate (@control.ts/ssr/client)', () => {
     spy.mockClear();
     sig.value = 1;
     expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('preserves explicit Text node identity across append, appendChild, insertBefore, and splits', () => {
+    // Full match via appendChild
+    const c1 = createContainer(renderToString(() => div({ txt: '0' }), { hydrate: true }).html);
+    let node1!: Text;
+    const r1 = hydrate(c1, () => {
+      const d = div({});
+      node1 = document.createTextNode('0');
+      const returned = d.appendChild(node1);
+      expect(returned).toBe(node1);
+      return d;
+    });
+    expect(r1.hydrated).toBe(true);
+    expect(r1.mismatches).toEqual([]);
+    node1.data = '1';
+    expect(c1.textContent).toBe('1');
+
+    // Mid-node match: string prefix + explicit Text node + trailing string suffix
+    const c2 = createContainer(renderToString(() => div({ txt: 'Count: 0 items' }), { hydrate: true }).html);
+    let countNode!: Text;
+    const r2 = hydrate(c2, () => {
+      const d = div({});
+      countNode = document.createTextNode('0');
+      d.append('Count: ', countNode, ' items');
+      return d;
+    });
+    expect(r2.hydrated).toBe(true);
+    expect(r2.mismatches).toEqual([]);
+    countNode.data = '42';
+    expect(c2.textContent).toBe('Count: 42 items');
+
+    // Prefix mismatch preserves caller's Text node
+    const c3 = createContainer(renderToString(() => div({ txt: 'Server' }), { hydrate: true }).html);
+    let node3!: Text;
+    const r3 = hydrate(c3, () => {
+      const d = div({});
+      node3 = document.createTextNode('Client');
+      d.appendChild(node3);
+      return d;
+    });
+    expect(r3.hydrated).toBe(true);
+    expect(r3.mismatches).toMatchObject([{ kind: 'text', expected: 'Client', actual: 'Server' }]);
+    node3.data = 'Updated';
+    expect(c3.textContent).toBe('Updated');
+  });
+
+  it('reconciles shorter and empty client text by removing stale server content', () => {
+    // 1. Shorter string prefix: "Loading…" -> "Loading"
+    const cShort = createContainer(renderToString(() => span$({ txt: 'Loading…' }), { hydrate: true }).html);
+    const rShort = hydrate(cShort, () => span$({ txt: 'Loading' }));
+    expect(rShort.hydrated).toBe(true);
+    expect(cShort.textContent).toBe('Loading');
+    expect(rShort.mismatches).toHaveLength(1);
+    expect(rShort.mismatches[0]?.kind).toBe('text');
+
+    // 2. Empty string: "Server" -> ""
+    const cEmpty = createContainer(renderToString(() => span$({ txt: 'Server' }), { hydrate: true }).html);
+    const rEmpty = hydrate(cEmpty, () => {
+      const s = span$({});
+      s.node.append('');
+      return s;
+    });
+    expect(rEmpty.hydrated).toBe(true);
+    expect(cEmpty.textContent).toBe('');
+    expect(rEmpty.mismatches).toHaveLength(1);
+    expect(rEmpty.mismatches[0]?.kind).toBe('text');
+
+    // 3. Empty explicit Text node: "Server" -> Text("")
+    const cEmptyNode = createContainer(renderToString(() => span$({ txt: 'Server' }), { hydrate: true }).html);
+    let emptyText!: Text;
+    const rEmptyNode = hydrate(cEmptyNode, () => {
+      const s = span$({});
+      emptyText = document.createTextNode('');
+      s.node.appendChild(emptyText);
+      return s;
+    });
+    expect(rEmptyNode.hydrated).toBe(true);
+    expect(cEmptyNode.textContent).toBe('');
+    expect(rEmptyNode.mismatches).toHaveLength(1);
+    expect(rEmptyNode.mismatches[0]?.kind).toBe('text');
+    emptyText.data = 'Live';
+    expect(cEmptyNode.textContent).toBe('Live');
+
+    // 4. Replaced text: "Server" -> "Client"
+    const cReplace = createContainer(renderToString(() => span$({ txt: 'Server' }), { hydrate: true }).html);
+    const rReplace = hydrate(cReplace, () => span$({ txt: 'Client' }));
+    expect(rReplace.hydrated).toBe(true);
+    expect(cReplace.textContent).toBe('Client');
+    expect(rReplace.mismatches).toHaveLength(1);
+    expect(rReplace.mismatches[0]?.kind).toBe('text');
+  });
+
+  it('preserves cross-island radio group selection during replay and replays independent requestSubmit()', () => {
+    const runScriptTag = (html: string): void => {
+      const tpl = document.createElement('template');
+      tpl.innerHTML = html;
+      new Function(tpl.content.querySelector('script')?.textContent ?? '')();
+    };
+
+    // 1. Cross-island radio group
+    runScriptTag(renderEventReplayScript(['click', 'input', 'change']));
+    const islandAHtml = renderToString(() => input({ type: 'radio', name: 'plan', value: 'a' }), {
+      hydrate: true,
+    }).html;
+    const islandBHtml = renderToString(() => input({ type: 'radio', name: 'plan', value: 'b' }), {
+      hydrate: true,
+    }).html;
+    const islandA = createContainer(islandAHtml);
+    const islandB = createContainer(islandBHtml);
+    const radioA = islandA.querySelector('input') as HTMLInputElement;
+    const radioB = islandB.querySelector('input') as HTMLInputElement;
+
+    radioA.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    radioB.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    expect(radioA.checked).toBe(false);
+    expect(radioB.checked).toBe(true);
+
+    hydrate(islandA, () => input({ type: 'radio', name: 'plan', value: 'a' }), {
+      replayEvents: replayQueuedEvents,
+      stopEventReplay: false,
+    });
+    expect(radioA.checked).toBe(false);
+    expect(radioB.checked).toBe(true);
+
+    // 2. click on submit button followed by independent requestSubmit() replays BOTH submits
+    resetEventReplay();
+    runScriptTag(renderEventReplayScript(['click', 'submit']));
+    const formHtml = renderToString(
+      () => {
+        const form = document.createElement('form');
+        const btn = document.createElement('button');
+        btn.type = 'submit';
+        btn.textContent = 'Go';
+        form.append(btn);
+        return form;
+      },
+      { hydrate: true },
+    ).html;
+    const formContainer = createContainer(formHtml);
+    const formEl = formContainer.querySelector('form') as HTMLFormElement;
+    const submitBtn = formContainer.querySelector('button') as HTMLButtonElement;
+    submitBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    formEl.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+
+    let submitCount = 0;
+    hydrate(
+      formContainer,
+      () => {
+        const form = document.createElement('form');
+        form.addEventListener('submit', (e) => {
+          e.preventDefault();
+          submitCount++;
+        });
+        const btn = document.createElement('button');
+        btn.type = 'submit';
+        btn.textContent = 'Go';
+        form.append(btn);
+        return form;
+      },
+      { replayEvents: replayQueuedEvents },
+    );
+    expect(submitCount).toBe(2);
+  });
+
+  it('hydrates a flat list of 2,000 items cleanly in linear time', () => {
+    const build = () => {
+      const ul = document.createElement('ul');
+      for (let i = 0; i < 2000; i++) {
+        const li = document.createElement('li');
+        li.textContent = `Item ${i}`;
+        ul.appendChild(li);
+      }
+      return ul;
+    };
+
+    const { html } = renderToString(build, { hydrate: true });
+    const container = createContainer(html);
+    const firstLi = container.querySelector('li');
+    const lastLi = container.querySelectorAll('li')[1999];
+
+    const result = hydrate(container, build);
+    expect(result.hydrated).toBe(true);
+    expect(result.mismatches).toEqual([]);
+    expect(container.querySelector('li')).toBe(firstLi);
+    expect(container.querySelectorAll('li')[1999]).toBe(lastLi);
+  });
+
+  it('recognizes CJS Control instances across separate ESM/CJS module copies in mount() and hydrate()', () => {
+    const require = createRequire(path.join(process.cwd(), 'package.json'));
+    const signalsCjs = require('@control.ts/signals') as {
+      div$: (props: { className?: string; txt?: string }) => {
+        node: HTMLElement;
+        destroy: () => void;
+        subscribe: (fn: () => void) => void;
+      };
+    };
+
+    let destroyed = 0;
+    const buildCjs = () => {
+      const el = signalsCjs.div$({ className: 'cjs-root', txt: 'Mixed' });
+      el.subscribe(() => {
+        destroyed++;
+      });
+      return el;
+    };
+
+    // mount() recognizes CJS Control via Symbol.for('control.ts/Control')
+    const mountContainer = createContainer('');
+    const cjsApp = buildCjs();
+    mount(mountContainer, cjsApp as unknown as BaseComponent<HTMLElement>);
+    expect(mountContainer.firstElementChild).toBe(cjsApp.node);
+    mount(mountContainer, div({ txt: 'Replaced' }));
+    expect(destroyed).toBe(1);
+
+    // hydrate() destroys CJS Control on mismatch fallback
+    destroyed = 0;
+    const mismatchContainer = createContainer('<span data-ch="0">Wrong</span>');
+    const res = hydrate(mismatchContainer, () => buildCjs() as unknown as BaseComponent<HTMLElement>, {
+      mismatchStrategy: 'recover',
+    });
+    expect(res.hydrated).toBe(false);
+    expect(destroyed).toBe(1);
+    res.app.destroy();
+    expect(destroyed).toBe(2);
+  });
+
+  it('skips already-adopted text nodes during repeated insertBefore() and after textContent assignment', () => {
+    // (a) Multiple insertBefore(createTextNode(...), ref) before the same ref
+    const c1 = createContainer(
+      renderToString(
+        () => {
+          const p = document.createElement('p');
+          p.append('AB');
+          const ref = document.createElement('span');
+          ref.textContent = '!';
+          p.append(ref);
+          return p;
+        },
+        { hydrate: true },
+      ).html,
+    );
+    let t1!: Text;
+    let t2!: Text;
+    const r1 = hydrate(c1, () => {
+      const p = document.createElement('p');
+      const ref = document.createElement('span');
+      ref.textContent = '!';
+      p.append(ref);
+      t1 = document.createTextNode('A');
+      t2 = document.createTextNode('B');
+      p.insertBefore(t1, ref);
+      p.insertBefore(t2, ref);
+      return p;
+    });
+    expect(r1.hydrated).toBe(true);
+    expect(r1.mismatches).toEqual([]);
+    expect(c1.textContent).toBe('AB!');
+    t1.data = 'X';
+    t2.data = 'Y';
+    expect(c1.textContent).toBe('XY!');
+
+    // (b) el.textContent = 'Hello'; el.append(' World')
+    const c2 = createContainer(renderToString(() => div({ txt: 'Hello World' }), { hydrate: true }).html);
+    const r2 = hydrate(c2, () => {
+      const d = div({});
+      d.textContent = 'Hello';
+      d.append(' World');
+      return d;
+    });
+    expect(r2.hydrated).toBe(true);
+    expect(c2.textContent).toBe('Hello World');
+  });
+
+  it('validates intended sibling order for insertBefore prepends and detects reversed inserts before shared anchor', () => {
+    // (a) Valid prepend: server [a, b, c], client appendChild(c); insertBefore(b, c); insertBefore(a, b)
+    const validHtml = renderToString(
+      () => {
+        const root = div({});
+        const a = document.createElement('span');
+        a.textContent = 'a';
+        const b = document.createElement('span');
+        b.textContent = 'b';
+        const c = document.createElement('span');
+        c.textContent = 'c';
+        root.append(a, b, c);
+        return root;
+      },
+      { hydrate: true },
+    ).html;
+    const cValid = createContainer(validHtml);
+    const rValid = hydrate(cValid, () => {
+      const root = div({});
+      const a = document.createElement('span');
+      a.textContent = 'a';
+      const b = document.createElement('span');
+      b.textContent = 'b';
+      const c = document.createElement('span');
+      c.textContent = 'c';
+      root.appendChild(c);
+      root.insertBefore(b, c);
+      root.insertBefore(a, b);
+      return root;
+    });
+    expect(rValid.hydrated).toBe(true);
+    expect(rValid.mismatches).toEqual([]);
+    expect(cValid.textContent).toBe('abc');
+
+    // (a2) Valid insertBefore(element, textNode) when another adopted element follows textNode
+    const textRefBuild = () => {
+      const d = document.createElement('div');
+      const a = document.createElement('span');
+      a.textContent = 'A';
+      const b = document.createElement('span');
+      b.textContent = 'B';
+      const t = document.createTextNode('Hello');
+      d.appendChild(b);
+      d.insertBefore(t, b);
+      d.insertBefore(a, t);
+      return d;
+    };
+    const cTextRef = createContainer(renderToString(textRefBuild, { hydrate: true }).html);
+    const rTextRef = hydrate(cTextRef, textRefBuild);
+    expect(rTextRef.hydrated).toBe(true);
+    expect(rTextRef.mismatches).toEqual([]);
+    expect(cTextRef.textContent).toBe('AHelloB');
+
+    // (b) Reversed insertBefore before shared anchor: server [item0, item1, anchor], client appendChild(anchor); insertBefore(item1, anchor); insertBefore(item0, anchor)
+    const revHtml = renderToString(
+      () => {
+        const root = div({});
+        const i0 = document.createElement('span');
+        i0.textContent = '0';
+        const i1 = document.createElement('span');
+        i1.textContent = '1';
+        const anchor = document.createElement('span');
+        anchor.textContent = '|';
+        root.append(i0, i1, anchor);
+        return root;
+      },
+      { hydrate: true },
+    ).html;
+    const cRev = createContainer(revHtml);
+    const rRev = hydrate(cRev, () => {
+      const root = div({});
+      const i0 = document.createElement('span');
+      i0.textContent = '0';
+      const i1 = document.createElement('span');
+      i1.textContent = '1';
+      const anchor = document.createElement('span');
+      anchor.textContent = '|';
+      root.appendChild(anchor);
+      root.insertBefore(i1, anchor);
+      root.insertBefore(i0, anchor);
+      return root;
+    });
+    expect(rRev.hydrated).toBe(false);
+    expect(rRev.mismatches.some((m) => m.kind === 'unexpected-child')).toBe(true);
+  });
+
+  it('splits partially consumed server text cleanly for empty Text("") insertion, inserts missing text before nextChild, and reports accurate mid-node mismatch', () => {
+    // 1. Empty Text('') mid-node split
+    const splitHtml = renderToString(
+      () => {
+        const d = div({});
+        d.append('Hello ', document.createTextNode(''), 'World');
+        return d;
+      },
+      { hydrate: true },
+    ).html;
+    const cSplit = createContainer(splitHtml);
+    let mid!: Text;
+    const rSplit = hydrate(cSplit, () => {
+      const d = div({});
+      mid = document.createTextNode('');
+      d.append('Hello ', mid, 'World');
+      return d;
+    });
+    expect(rSplit.hydrated).toBe(true);
+    expect(rSplit.mismatches).toEqual([]);
+    mid.data = 'X';
+    expect(cSplit.textContent).toBe('Hello XWorld');
+
+    // 2. Missing text candidate inserts before state.nextChild (does not skip unadopted elements)
+    const noLeadingHtml = renderToString(
+      () => {
+        const d = div({});
+        const s = span$({ txt: 'A' });
+        d.append(s.node);
+        return d;
+      },
+      { hydrate: true },
+    ).html;
+    const cNoLead = createContainer(noLeadingHtml);
+    const rNoLead = hydrate(cNoLead, () => {
+      const d = div({});
+      const s = span$({ txt: 'A' });
+      d.append('Hello', s.node);
+      return d;
+    });
+    expect(rNoLead.hydrated).toBe(true);
+    expect(cNoLead.firstElementChild?.innerHTML).toBe('Hello<span>A</span>');
+
+    // 3. Server <div><span>A</span>Hello</div> vs client d.append('Hello'); d.append(s.node)
+    const trailingHtml = renderToString(
+      () => {
+        const d = div({});
+        const s = span$({ txt: 'A' });
+        d.append(s.node, 'Hello');
+        return d;
+      },
+      { hydrate: true },
+    ).html;
+    const cTrail = createContainer(trailingHtml);
+    const rTrail = hydrate(cTrail, () => {
+      const d = div({});
+      const s = span$({ txt: 'A' });
+      d.append('Hello');
+      d.append(s.node);
+      return d;
+    });
+    expect(rTrail.hydrated).toBe(true);
+    expect(cTrail.firstElementChild?.innerHTML).toBe('Hello<span>A</span>');
+
+    // 4. Mid-node Text mismatch reports actual remainder before truncation
+    const midHtml = renderToString(() => div({ txt: 'Hello World' }), { hydrate: true }).html;
+    const cMid = createContainer(midHtml);
+    const rMid = hydrate(cMid, () => {
+      const d = div({});
+      d.append('Hello ', document.createTextNode('Universe'));
+      return d;
+    });
+    expect(rMid.hydrated).toBe(true);
+    expect(cMid.textContent).toBe('Hello Universe');
+    expect(rMid.mismatches).toMatchObject([{ kind: 'text', expected: 'Universe', actual: 'World' }]);
+  });
+
+  it('skips queued input/change when checkbox click is defaultPrevented and preserves external form="id" radio groups', () => {
+    const runScriptTag = (html: string): void => {
+      const tpl = document.createElement('template');
+      tpl.innerHTML = html;
+      new Function(tpl.content.querySelector('script')?.textContent ?? '')();
+    };
+
+    // 1. Prevented checkbox click skips queued input/change
+    runScriptTag(renderEventReplayScript(['click', 'input', 'change']));
+    const cbHtml = renderToString(() => input({ type: 'checkbox', checked: false }), { hydrate: true }).html;
+    const cbContainer = createContainer(cbHtml);
+    const serverCb = cbContainer.querySelector('input') as HTMLInputElement;
+    serverCb.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+
+    const cbEvents: string[] = [];
+    hydrate(
+      cbContainer,
+      () => {
+        const el = input({ type: 'checkbox', checked: false });
+        el.addEventListener('click', (e) => {
+          e.preventDefault();
+          cbEvents.push('click');
+        });
+        el.addEventListener('input', () => cbEvents.push('input'));
+        el.addEventListener('change', () => cbEvents.push('change'));
+        return el;
+      },
+      { replayEvents: replayQueuedEvents },
+    );
+    expect(cbEvents).toEqual(['click']);
+
+    // 2. External form="id" radio controls across islands
+    resetEventReplay();
+    runScriptTag(renderEventReplayScript(['click', 'input', 'change']));
+    const extForm = document.createElement('form');
+    extForm.id = 'ext-plan-form';
+    document.body.appendChild(extForm);
+
+    const buildRadio = (val: string) => {
+      const el = input({ type: 'radio', name: 'plan', value: val });
+      el.setAttribute('form', 'ext-plan-form');
+      return el;
+    };
+    const islandA = createContainer(renderToString(() => buildRadio('a'), { hydrate: true }).html);
+    const islandB = createContainer(renderToString(() => buildRadio('b'), { hydrate: true }).html);
+    const radioA = islandA.querySelector('input') as HTMLInputElement;
+    const radioB = islandB.querySelector('input') as HTMLInputElement;
+
+    radioA.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    radioB.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    expect(radioA.form).toBe(extForm);
+    expect(radioB.form).toBe(extForm);
+    expect(radioA.checked).toBe(false);
+    expect(radioB.checked).toBe(true);
+
+    hydrate(islandA, () => buildRadio('a'), {
+      replayEvents: replayQueuedEvents,
+      stopEventReplay: false,
+    });
+    expect(radioA.checked).toBe(false);
+    expect(radioB.checked).toBe(true);
   });
 });
 
