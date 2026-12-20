@@ -114,7 +114,6 @@ export function renderIsland(
 
   const hydrateMarkers = options.hydrateMarkers ?? true;
   const shouldDestroy = options.destroy ?? true;
-  const stringify = options.serializer?.stringify ?? JSON.stringify;
 
   const doc = new SsrDocument({ hydrate: hydrateMarkers });
 
@@ -132,7 +131,9 @@ export function renderIsland(
         attrs.push(`data-hydrate-media="${escapeAttr(options.media)}"`);
       }
       if (options.props !== undefined) {
-        const serializedProps = stringify(options.props);
+        const serializedProps = options.serializer
+          ? options.serializer.stringify(options.props)
+          : JSON.stringify(options.props);
         if (serializedProps !== undefined) {
           attrs.push(`data-island-props="${escapeAttr(serializedProps)}"`);
         }

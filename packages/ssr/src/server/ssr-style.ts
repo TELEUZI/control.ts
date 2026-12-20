@@ -67,6 +67,12 @@ function splitCssDeclarations(cssText: string): string[] {
     if (ch === '"' || ch === "'") {
       quote = ch;
       current += ch;
+    } else if (ch === '/' && cssText[i + 1] === '*') {
+      const commentEnd = cssText.indexOf('*/', i + 2);
+      if (commentEnd === -1) {
+        break;
+      }
+      i = commentEnd + 1;
     } else if (ch === '(') {
       parenDepth++;
       current += ch;
@@ -88,20 +94,67 @@ function isSafeOwnStyleKey(key: string): boolean {
   return !key.startsWith('_') && !(key in SsrStyleDeclaration.prototype) && !(key in Object.prototype);
 }
 
+function extractImportantPriority(rawValue: string): { value: string; priority: string } {
+  let quote: string | null = null;
+  let parenDepth = 0;
+  let lastBangOutside = -1;
+
+  for (let i = 0; i < rawValue.length; i++) {
+    const ch = rawValue[i]!;
+    if (quote) {
+      if (ch === '\\' && i + 1 < rawValue.length) {
+        i++;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '(') {
+      parenDepth++;
+    } else if (ch === ')') {
+      if (parenDepth > 0) parenDepth--;
+    } else if (ch === '!' && parenDepth === 0) {
+      lastBangOutside = i;
+    }
+  }
+
+  if (lastBangOutside !== -1) {
+    const tail = rawValue.slice(lastBangOutside + 1).trim();
+    if (tail.toLowerCase() === 'important') {
+      return {
+        value: rawValue.slice(0, lastBangOutside).trim(),
+        priority: 'important',
+      };
+    }
+  }
+
+  return { value: rawValue, priority: '' };
+}
+
 const CUSTOM_PROPS = Symbol('ssr.style.customProps');
+const PROP_PRIORITIES = Symbol('ssr.style.priorities');
 
 /**
  * Lightweight CSSStyleDeclaration implementation for SSR with zero per-element Proxy.
  * Supports both direct camelCase property assignments (`style.backgroundColor = 'red'`)
- * and `setProperty`/`removeProperty`/`getPropertyValue` (including `--*` custom properties).
+ * and `setProperty`/`removeProperty`/`getPropertyValue`/`getPropertyPriority` (including `--*` custom properties).
  */
 export class SsrStyleDeclaration {
   [key: string]: unknown;
   private [CUSTOM_PROPS]: Map<string, string>;
+  private [PROP_PRIORITIES]: Map<string, string>;
 
   constructor() {
     this[CUSTOM_PROPS] = new Map<string, string>();
+    this[PROP_PRIORITIES] = new Map<string, string>();
     Object.defineProperty(this, CUSTOM_PROPS, {
+      enumerable: false,
+      writable: false,
+      configurable: false,
+    });
+    Object.defineProperty(this, PROP_PRIORITIES, {
       enumerable: false,
       writable: false,
       configurable: false,
@@ -117,6 +170,7 @@ export class SsrStyleDeclaration {
       delete this[key];
     }
     this[CUSTOM_PROPS].clear();
+    this[PROP_PRIORITIES].clear();
     if (!value) return;
 
     for (const declaration of splitCssDeclarations(value)) {
@@ -125,12 +179,15 @@ export class SsrStyleDeclaration {
       const name = declaration.slice(0, colonIndex).trim();
       const propValue = declaration.slice(colonIndex + 1).trim();
       if (name && propValue) {
-        this.setProperty(name, propValue);
+        const extracted = extractImportantPriority(propValue);
+        if (extracted.value) {
+          this.setProperty(name, extracted.value, extracted.priority);
+        }
       }
     }
   }
 
-  public setProperty(name: string, value: string | null | undefined): void {
+  public setProperty(name: string, value: string | null | undefined, priority?: string): void {
     const normalized = normalizeStylePropName(name);
     if (!normalized || !isValidStylePropName(normalized)) return;
     if (value == null || value === '') {
@@ -138,6 +195,11 @@ export class SsrStyleDeclaration {
       return;
     }
     const stringValue = String(value);
+    if (typeof priority === 'string' && priority.toLowerCase() === 'important') {
+      this[PROP_PRIORITIES].set(normalized, 'important');
+    } else {
+      this[PROP_PRIORITIES].delete(normalized);
+    }
     if (!normalized.startsWith('--') && SIMPLE_KEBAB_RE.test(normalized)) {
       const camelKey = kebabToCamel(normalized);
       if (isSafeOwnStyleKey(camelKey)) {
@@ -158,6 +220,7 @@ export class SsrStyleDeclaration {
     if (!normalized) return '';
     const previous = this.getPropertyValue(normalized);
     this[CUSTOM_PROPS].delete(normalized);
+    this[PROP_PRIORITIES].delete(normalized);
     if (!normalized.startsWith('--') && SIMPLE_KEBAB_RE.test(normalized)) {
       const camelKey = kebabToCamel(normalized);
       if (isSafeOwnStyleKey(camelKey)) {
@@ -169,6 +232,12 @@ export class SsrStyleDeclaration {
       }
     }
     return previous;
+  }
+
+  public getPropertyPriority(name: string): string {
+    const normalized = normalizeStylePropName(name);
+    if (!normalized) return '';
+    return this[PROP_PRIORITIES].get(normalized) ?? '';
   }
 
   public getPropertyValue(name: string): string {
@@ -206,7 +275,8 @@ export class SsrStyleDeclaration {
     if (merged.size === 0) return '';
     const parts: string[] = [];
     for (const [key, value] of merged) {
-      parts.push(`${key}: ${value}`);
+      const priority = this[PROP_PRIORITIES].get(key);
+      parts.push(priority ? `${key}: ${value} !${priority}` : `${key}: ${value}`);
     }
     return parts.join('; ');
   }

@@ -3,7 +3,7 @@ import { $, $$, div$, effect, li$, syncKeyedList, ul$ } from '@control.ts/signal
 import { describe, expect, it } from 'vitest';
 
 import { createId, hydrationBoundary } from '../index';
-import { renderToString, renderToStringAsync } from '../server';
+import { renderToString, renderToStringAsync, SsrDocument } from '../server';
 
 describe('Concurrency isolation & lifecycle teardown', () => {
   it('isolates 50 interleaved async renders via AsyncLocalStorage', async () => {
@@ -117,5 +117,23 @@ describe('Concurrency isolation & lifecycle teardown', () => {
       }),
     ).toThrow('primary render error');
     expect(destroyedOnThrow).toBe(1);
+  });
+
+  it('rejects async/Promise callbacks in hydrationBoundary() and pops boundary frames cleanly', () => {
+    expect(() => hydrationBoundary('outside', async () => 'nope')).toThrow(TypeError);
+    expect(() => hydrationBoundary('outside-rej', async () => Promise.reject(new Error('ignored')))).toThrow(
+      /synchronous/,
+    );
+
+    const doc = new SsrDocument({ hydrate: true });
+    expect(() => doc.runInBoundary('direct', async () => 'nope')).toThrow(TypeError);
+    expect(doc.createId('after')).toBe('after-0');
+
+    expect(() =>
+      renderToString(() => {
+        hydrationBoundary('inside', async () => div({ txt: 'async' }));
+        return div({});
+      }),
+    ).toThrow(TypeError);
   });
 });

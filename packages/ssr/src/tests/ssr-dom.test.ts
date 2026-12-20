@@ -315,7 +315,116 @@ describe('SsrDocument & DOM parity (pure Node)', () => {
 
     const svgStyle = doc.createElementNS(SVG_NAMESPACE, 'style');
     svgStyle.textContent = 'g > path { fill: red; }</style>';
-    expect(svgStyle.outerHTML).toBe('<style>g > path { fill: red; }<\\/style></style>');
+    expect(svgStyle.outerHTML).toBe('<style>g &gt; path { fill: red; }&lt;/style&gt;</style>');
+  });
+
+  it('escapes HTML inside SVG style and script elements to prevent XSS', () => {
+    const doc = new SsrDocument();
+    const payload = '<img src=x onerror=alert(1)>';
+
+    const svgStyle = doc.createElementNS(SVG_NAMESPACE, 'style');
+    svgStyle.textContent = payload;
+    expect(svgStyle.outerHTML).toBe('<style>&lt;img src=x onerror=alert(1)&gt;</style>');
+
+    const svgScript = doc.createElementNS(SVG_NAMESPACE, 'script');
+    svgScript.textContent = payload;
+    expect(svgScript.outerHTML).toBe('<script>&lt;img src=x onerror=alert(1)&gt;</script>');
+  });
+
+  it('preserves leading newline in textarea and keeps normal values unchanged', () => {
+    const leadingNewline = renderToString(() => textarea({ value: '\nhello' }));
+    expect(leadingNewline.html).toBe('<textarea>\n\nhello</textarea>');
+
+    const plain = renderToString(() => textarea({ value: 'hello' }));
+    expect(plain.html).toBe('<textarea>hello</textarea>');
+
+    const doc = new SsrDocument();
+    const ta = doc.createElement('textarea');
+    ta.textContent = '\nfrom-child';
+    expect(ta.outerHTML).toBe('<textarea>\n\nfrom-child</textarea>');
+  });
+
+  it('handles SsrNode.replaceWith when argument list includes this', () => {
+    const doc = new SsrDocument();
+    const parent = doc.createElement('div');
+    const aEl = doc.createElement('span');
+    aEl.textContent = 'a';
+    const selfEl = doc.createElement('span');
+    selfEl.textContent = 'self';
+    const bEl = doc.createElement('span');
+    bEl.textContent = 'b';
+
+    parent.appendChild(selfEl);
+    selfEl.replaceWith(selfEl);
+    expect(parent.childNodes).toEqual([selfEl]);
+    expect(selfEl.parentNode).toBe(parent);
+
+    selfEl.replaceWith(aEl, selfEl, bEl);
+    expect(parent.childNodes).toEqual([aEl, selfEl, bEl]);
+    expect(aEl.parentNode).toBe(parent);
+    expect(selfEl.parentNode).toBe(parent);
+    expect(bEl.parentNode).toBe(parent);
+    expect(parent.outerHTML).toBe('<div><span>a</span><span>self</span><span>b</span></div>');
+  });
+
+  it('strips CSS comments and supports setProperty priority / getPropertyPriority', () => {
+    const doc = new SsrDocument();
+    const el = doc.createElement('div');
+
+    el.style.cssText = '/* theme */ color: red; background: blue';
+    expect(el.style.getPropertyValue('color')).toBe('red');
+    expect(el.style.getPropertyValue('background')).toBe('blue');
+
+    el.style.cssText = 'content: "/* not a comment */"; color: /* inline */ green; /* unclosed';
+    expect(el.style.getPropertyValue('content')).toBe('"/* not a comment */"');
+    expect(el.style.getPropertyValue('color')).toBe('green');
+
+    el.style.cssText = 'color: red !important; content: "a !important"; margin: 0';
+    expect(el.style.getPropertyValue('color')).toBe('red');
+    expect(el.style.getPropertyPriority('color')).toBe('important');
+    expect(el.style.getPropertyValue('content')).toBe('"a !important"');
+    expect(el.style.getPropertyPriority('content')).toBe('');
+    expect(el.style.toCssText()).toContain('color: red !important');
+    expect(el.style.toCssText()).not.toContain('a !important !important');
+
+    el.style.setProperty('color', 'blue');
+    expect(el.style.getPropertyValue('color')).toBe('blue');
+    expect(el.style.getPropertyPriority('color')).toBe('');
+    expect(el.style.toCssText()).toContain('color: blue;');
+    expect(el.style.toCssText()).not.toContain('color: blue !important');
+
+    el.style.setProperty('--accent', '#09f', 'IMPORTANT');
+    expect(el.style.getPropertyPriority('--accent')).toBe('important');
+    expect(el.style.toCssText()).toContain('--accent: #09f !important');
+
+    el.style.removeProperty('--accent');
+    expect(el.style.getPropertyPriority('--accent')).toBe('');
+  });
+
+  it('shares ambient runtime, ALS store, and constructors across reloaded module copies', async () => {
+    const docGetterBefore = Object.getOwnPropertyDescriptor(globalThis, 'document')?.get;
+    vi.resetModules();
+    const freshServer = await import('../server.js');
+
+    expect(freshServer.SsrDocument).toBe(SsrDocument);
+    expect(freshServer.SsrNode).toBe(SsrNode);
+    expect(freshServer.SsrHtmlElement).toBe(SsrHtmlElement);
+
+    freshServer.ensureAmbientSsrDom();
+    const docGetterAfter = Object.getOwnPropertyDescriptor(globalThis, 'document')?.get;
+    expect(docGetterAfter).toBe(docGetterBefore);
+
+    let crossCopyDoc: unknown;
+    let activeGlobalDoc: unknown;
+    renderToString(() => {
+      crossCopyDoc = freshServer.getActiveSsrDocument();
+      activeGlobalDoc = document;
+      freshServer.ensureAmbientSsrDom();
+      return div({ txt: 'shared' });
+    });
+    expect(crossCopyDoc).toBe(activeGlobalDoc);
+    expect(crossCopyDoc).toBeInstanceOf(SsrDocument);
+    expect(Object.getOwnPropertyDescriptor(globalThis, 'document')?.get).toBe(docGetterBefore);
   });
 
   it('keeps reflected HTML properties synced with setAttribute/getAttribute/hasAttribute/removeAttribute and ignores on*/object expandos', () => {

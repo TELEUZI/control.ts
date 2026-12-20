@@ -88,14 +88,35 @@ export function createId(prefix = 'c'): string {
   return `${prefix}-${registry.fallbackIdCounter++}`;
 }
 
+function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
+  return (
+    value !== null &&
+    (typeof value === 'object' || typeof value === 'function') &&
+    typeof (value as { then?: unknown }).then === 'function'
+  );
+}
+
+/**
+ * Guard synchronous hydration boundaries against async/Promise callbacks.
+ * Attaches a no-op rejection handler to avoid unhandled rejection crashes.
+ */
+export function assertSyncBoundaryResult<T>(result: T): T {
+  if (isPromiseLike(result)) {
+    const maybePromise = result as { catch?: (onRejected: () => void) => unknown };
+    if (typeof maybePromise.catch === 'function') {
+      maybePromise.catch(() => {});
+    }
+    throw new TypeError('hydrationBoundary() requires a synchronous callback');
+  }
+  return result;
+}
+
 /**
  * Execute `render` inside a scoped hydration boundary so its marker IDs
  * (`<scope>:<id>`) and generated IDs are isolated from sibling boundaries.
  */
 export function hydrationBoundary<T>(scope: string, render: () => T): T {
   const ctx = getActiveSsrContext();
-  if (ctx) {
-    return ctx.runInBoundary(scope, render);
-  }
-  return render();
+  const result = ctx ? ctx.runInBoundary(scope, render) : render();
+  return assertSyncBoundaryResult(result);
 }

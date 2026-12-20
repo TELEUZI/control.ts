@@ -1,3 +1,4 @@
+import { assertSyncBoundaryResult } from '../shared/context';
 import {
   escapeAttr,
   escapeComment,
@@ -129,7 +130,7 @@ function isValidBoundaryScope(scope: string): boolean {
   return !/\s/.test(scope);
 }
 
-export class SsrNode {
+class _SsrNode {
   public static readonly ELEMENT_NODE = 1;
   public static readonly TEXT_NODE = 3;
   public static readonly COMMENT_NODE = 8;
@@ -305,6 +306,7 @@ export class SsrNode {
     if (normalized.includes(this)) {
       const anchor = new SsrComment(this.ownerDocument, '');
       parent.childNodes.splice(index, 1, anchor);
+      anchor.parentNode = parent;
       this.parentNode = null;
       for (const node of normalized) {
         parent.insertBefore(node, anchor);
@@ -369,7 +371,7 @@ export class SsrNode {
   }
 }
 
-export class SsrText extends SsrNode {
+class _SsrText extends _SsrNode {
   public data: string;
 
   constructor(ownerDocument: SsrDocument, data: string) {
@@ -390,7 +392,7 @@ export class SsrText extends SsrNode {
   }
 }
 
-export class SsrComment extends SsrNode {
+class _SsrComment extends _SsrNode {
   public data: string;
 
   constructor(ownerDocument: SsrDocument, data: string) {
@@ -411,7 +413,7 @@ export class SsrComment extends SsrNode {
   }
 }
 
-export class SsrClassList {
+class _SsrClassList {
   private readonly element: SsrElement;
 
   constructor(element: SsrElement) {
@@ -488,7 +490,7 @@ export class SsrClassList {
   }
 }
 
-export class SsrElement extends SsrNode {
+class _SsrElement extends _SsrNode {
   public readonly tagName: string;
   public readonly localName: string;
   public readonly namespaceURI: string | null;
@@ -673,7 +675,7 @@ export class SsrElement extends SsrNode {
   }
 }
 
-export class SsrHtmlElement extends SsrElement {
+class _SsrHtmlElement extends _SsrElement {
   private _value = '';
   private _hasValue = false;
   private _selected: boolean | undefined;
@@ -1228,7 +1230,8 @@ export class SsrHtmlElement extends SsrElement {
 
   protected override serializeInnerHtml(selectValue?: string | null): string {
     if (this.localName === 'textarea') {
-      return this._hasValue ? escapeHtml(this._value) : super.serializeInnerHtml();
+      const content = this._hasValue ? escapeHtml(this._value) : super.serializeInnerHtml();
+      return content.startsWith('\n') ? `\n${content}` : content;
     }
     if (RAW_TEXT_TAGS.has(this.localName)) {
       return escapeRawText(this.textContent, this.localName);
@@ -1342,16 +1345,9 @@ export class SsrHtmlElement extends SsrElement {
   }
 }
 
-export class SsrSvgElement extends SsrElement {
+class _SsrSvgElement extends _SsrElement {
   constructor(ownerDocument: SsrDocument, localName: string) {
     super(ownerDocument, localName, SVG_NAMESPACE, true);
-  }
-
-  protected override serializeInnerHtml(): string {
-    if (this.localName === 'style' || this.localName === 'script') {
-      return escapeRawText(this.textContent, this.localName);
-    }
-    return super.serializeInnerHtml();
   }
 
   protected override serializeAttributes(): string {
@@ -1389,7 +1385,7 @@ interface BoundaryFrame {
   idCounter: number;
 }
 
-export class SsrDocument extends SsrNode {
+class _SsrDocument extends _SsrNode {
   public readonly hydrateMarkers: boolean;
   public activeElement: SsrElement | null = null;
   public nodeCount = 0;
@@ -1426,7 +1422,7 @@ export class SsrDocument extends SsrNode {
     const fullScope = parent.scope ? `${parent.scope}/${scope}` : scope;
     this.boundaryStack.push({ scope: fullScope, markerCounter: 0, idCounter: 0 });
     try {
-      return render();
+      return assertSyncBoundaryResult(render());
     } finally {
       this.boundaryStack.pop();
     }
@@ -1471,3 +1467,75 @@ export class SsrDocument extends SsrNode {
     return new SsrText(this, data);
   }
 }
+
+export interface SharedSsrDomConstructors {
+  SsrNode: typeof _SsrNode;
+  SsrText: typeof _SsrText;
+  SsrComment: typeof _SsrComment;
+  SsrClassList: typeof _SsrClassList;
+  SsrElement: typeof _SsrElement;
+  SsrHtmlElement: typeof _SsrHtmlElement;
+  SsrSvgElement: typeof _SsrSvgElement;
+  SsrDocument: typeof _SsrDocument;
+}
+
+export interface SharedAmbientRuntime {
+  ctors?: SharedSsrDomConstructors;
+  als?: unknown;
+  installed?: boolean;
+  globalGetters?: Map<string, () => unknown>;
+  documentGetter?: () => unknown;
+  wrappedDocument?: unknown;
+  origCreateElement?: unknown;
+  origCreateElementNS?: unknown;
+  origCreateComment?: unknown;
+  origCreateTextNode?: unknown;
+}
+
+const AMBIENT_RUNTIME_KEY = Symbol.for('control.ts.ssr.ambientRuntime');
+
+export function getAmbientRuntimeStore(): SharedAmbientRuntime {
+  const g = globalThis as Record<symbol, SharedAmbientRuntime | undefined>;
+  let runtime = g[AMBIENT_RUNTIME_KEY];
+  if (!runtime) {
+    runtime = {};
+    g[AMBIENT_RUNTIME_KEY] = runtime;
+  }
+  return runtime;
+}
+
+const runtimeStore = getAmbientRuntimeStore();
+const sharedCtors: SharedSsrDomConstructors = (runtimeStore.ctors ??= {
+  SsrNode: _SsrNode,
+  SsrText: _SsrText,
+  SsrComment: _SsrComment,
+  SsrClassList: _SsrClassList,
+  SsrElement: _SsrElement,
+  SsrHtmlElement: _SsrHtmlElement,
+  SsrSvgElement: _SsrSvgElement,
+  SsrDocument: _SsrDocument,
+});
+
+export type SsrNode = _SsrNode;
+export const SsrNode = sharedCtors.SsrNode;
+
+export type SsrText = _SsrText;
+export const SsrText = sharedCtors.SsrText;
+
+export type SsrComment = _SsrComment;
+export const SsrComment = sharedCtors.SsrComment;
+
+export type SsrClassList = _SsrClassList;
+export const SsrClassList = sharedCtors.SsrClassList;
+
+export type SsrElement = _SsrElement;
+export const SsrElement = sharedCtors.SsrElement;
+
+export type SsrHtmlElement = _SsrHtmlElement;
+export const SsrHtmlElement = sharedCtors.SsrHtmlElement;
+
+export type SsrSvgElement = _SsrSvgElement;
+export const SsrSvgElement = sharedCtors.SsrSvgElement;
+
+export type SsrDocument = _SsrDocument;
+export const SsrDocument = sharedCtors.SsrDocument;

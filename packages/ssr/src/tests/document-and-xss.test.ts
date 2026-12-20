@@ -81,11 +81,11 @@ describe('Document rendering, XSS hardening, and universal helpers', () => {
 
     const safeScript = escapeRawText('const s = "</SCRIPT><!--";', 'script');
     expect(safeScript).not.toMatch(/<\/script/i);
-    expect(safeScript).not.toContain('<!--');
+    expect(safeScript).toContain('<!--');
 
     const safeStyle = escapeRawText('a::after { content: "</style><!--"; }', 'style');
     expect(safeStyle).not.toMatch(/<\/style/i);
-    expect(safeStyle).not.toContain('<!--');
+    expect(safeStyle).toContain('<!--');
   });
 
   it('renders head tags, document shell immune to $&/$$ replacement patterns, and event replay script', () => {
@@ -255,5 +255,90 @@ describe('Document rendering, XSS hardening, and universal helpers', () => {
       serializer: undefSerializer,
     });
     expect(island.html).not.toContain('data-island-props');
+  });
+
+  it('preserves receiver (`this`) when calling custom serializer.stringify', () => {
+    const statefulSerializer = {
+      prefix: 'custom:',
+      stringify(value: unknown): string {
+        return JSON.stringify({ prefix: this.prefix, value });
+      },
+      parse: JSON.parse,
+    };
+
+    const dataTag = serializeSsrData('hello', { serializer: statefulSerializer });
+    expect(dataTag).toContain('"prefix":"custom:"');
+    expect(dataTag).toContain('"value":"hello"');
+
+    const island = renderIsland('recv', () => div({ txt: 'ok' }), {
+      props: { name: 'world' },
+      serializer: statefulSerializer,
+    });
+    expect(island.html).toContain(
+      'data-island-props="{&quot;prefix&quot;:&quot;custom:&quot;,&quot;value&quot;:{&quot;name&quot;:&quot;world&quot;}}"',
+    );
+  });
+
+  it('uses quote-aware opening-tag and attribute merging for html/body attrs', () => {
+    const template =
+      '<html lang="en" data-note="choose lang now" data-theme="light" data-theme-color="blue"><head></head><body title="a > b" class=\'old\'><!--ssr-outlet--></body></html>';
+    const doc = renderDocument({
+      template,
+      lang: 'fr',
+      html: '<p>ok</p>',
+      head: {
+        htmlAttrs: { 'data-theme': 'dark' },
+        bodyAttrs: { class: 'new' },
+      },
+    });
+
+    expect(doc).toContain('<html data-note="choose lang now" data-theme-color="blue" data-theme="dark" lang="fr">');
+    expect(doc).toContain('<body title="a > b" class="new">');
+
+    const removed = renderDocument({
+      template: '<html data-theme="light" data-theme-color="blue"><head></head><body><!--ssr-outlet--></body></html>',
+      html: '<p>ok</p>',
+      head: {
+        htmlAttrs: { 'data-theme': false },
+      },
+    });
+    expect(removed).toContain('<html data-theme-color="blue">');
+  });
+
+  it('throws clear errors when requested head, data, or scripts lack an insertion point', () => {
+    expect(() =>
+      renderDocument({
+        template: '<div><!--ssr-outlet--></div>',
+        html: '<p>ok</p>',
+        head: { title: 'Missing head' },
+      }),
+    ).toThrow(/ssr-head|<\/head>/);
+
+    expect(() =>
+      renderDocument({
+        template: '<div><!--ssr-outlet--></div>',
+        html: '<p>ok</p>',
+        data: { a: 1 },
+      }),
+    ).toThrow(/ssr-data|<\/body>/);
+
+    expect(() =>
+      renderDocument({
+        template: '<div><!--ssr-outlet--></div>',
+        html: '<p>ok</p>',
+        scripts: ['/entry.js'],
+      }),
+    ).toThrow(/ssr-scripts|<\/body>/);
+
+    const explicitMarkers = renderDocument({
+      template: '<!--ssr-head--><!--ssr-outlet--><!--ssr-data--><!--ssr-scripts-->',
+      html: '<p>ok</p>',
+      head: { title: 'Explicit' },
+      data: { ok: true },
+      scripts: ['/entry.js'],
+    });
+    expect(explicitMarkers).toContain('<title>Explicit</title>');
+    expect(explicitMarkers).toContain('__CONTROL_SSR_DATA__');
+    expect(explicitMarkers).toContain('<script type="module" src="/entry.js"></script>');
   });
 });

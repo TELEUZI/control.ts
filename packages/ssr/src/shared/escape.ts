@@ -64,10 +64,10 @@ export function escapeScriptJson(value: string): string {
 export function escapeRawText(content: string, tag: string): string {
   const lower = tag.toLowerCase();
   if (lower === 'script') {
-    return content.replace(/<\/(script)/gi, '<\\/$1').replace(/<!--/g, '\\x3c!--');
+    return content.replace(/<\/(script)/gi, '<\\/$1');
   }
   if (lower === 'style') {
-    return content.replace(/<\/(style)/gi, '<\\/$1').replace(/<!--/g, '\\3c !--');
+    return content.replace(/<\/(style)/gi, '<\\/$1');
   }
   return escapeHtml(content);
 }

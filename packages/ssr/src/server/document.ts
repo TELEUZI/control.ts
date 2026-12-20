@@ -79,8 +79,7 @@ export function renderHead(head?: HeadConfig): string {
  */
 export function serializeSsrData(payload: unknown, options: { id?: string; serializer?: DataSerializer } = {}): string {
   const id = options.id ?? DEFAULT_DATA_ID;
-  const stringify = options.serializer?.stringify ?? JSON.stringify;
-  const raw = stringify(payload) ?? 'null';
+  const raw = (options.serializer ? options.serializer.stringify(payload) : JSON.stringify(payload)) ?? 'null';
   const safe = escapeScriptJson(raw);
   return `<script id="${escapeAttr(id)}" type="application/json">${safe}</script>`;
 }
@@ -119,28 +118,133 @@ interface TemplatePatch {
   replacement: string;
 }
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+interface OpeningTagMatch {
+  start: number;
+  end: number;
+  rawAttrs: string;
+}
+
+interface ParsedAttr {
+  name: string;
+  raw: string;
+}
+
+function isAsciiWhitespace(ch: string): boolean {
+  return ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f';
+}
+
+function findOpeningTag(input: string, tagName: string): OpeningTagMatch | null {
+  const target = `<${tagName.toLowerCase()}`;
+  const lower = input.toLowerCase();
+  let searchFrom = 0;
+
+  while (searchFrom < input.length) {
+    const start = lower.indexOf(target, searchFrom);
+    if (start === -1) return null;
+
+    const afterName = start + target.length;
+    if (afterName >= input.length) return null;
+
+    const nextCh = input[afterName]!;
+    if (!isAsciiWhitespace(nextCh) && nextCh !== '>' && nextCh !== '/') {
+      searchFrom = afterName;
+      continue;
+    }
+
+    let quote: string | null = null;
+    for (let i = afterName; i < input.length; i++) {
+      const ch = input[i]!;
+      if (quote) {
+        if (ch === quote) {
+          quote = null;
+        }
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (ch === '>') {
+        return {
+          start,
+          end: i + 1,
+          rawAttrs: input.slice(afterName, i),
+        };
+      }
+    }
+
+    return null;
+  }
+
+  return null;
+}
+
+function parseOpeningTagAttrs(rawAttrs: string): ParsedAttr[] {
+  const attrs: ParsedAttr[] = [];
+  let i = 0;
+  const len = rawAttrs.length;
+
+  while (i < len) {
+    while (i < len && (isAsciiWhitespace(rawAttrs[i]!) || rawAttrs[i] === '/')) {
+      i++;
+    }
+    if (i >= len) break;
+
+    const attrStart = i;
+    while (i < len && !isAsciiWhitespace(rawAttrs[i]!) && rawAttrs[i] !== '=' && rawAttrs[i] !== '/') {
+      i++;
+    }
+    const nameEnd = i;
+    if (nameEnd === attrStart) {
+      i++;
+      continue;
+    }
+
+    const name = rawAttrs.slice(attrStart, nameEnd).toLowerCase();
+    while (i < len && isAsciiWhitespace(rawAttrs[i]!)) {
+      i++;
+    }
+
+    if (i < len && rawAttrs[i] === '=') {
+      i++;
+      while (i < len && isAsciiWhitespace(rawAttrs[i]!)) {
+        i++;
+      }
+      if (i < len && (rawAttrs[i] === '"' || rawAttrs[i] === "'")) {
+        const quote = rawAttrs[i]!;
+        i++;
+        while (i < len && rawAttrs[i] !== quote) {
+          i++;
+        }
+        if (i < len) i++;
+      } else {
+        while (i < len && !isAsciiWhitespace(rawAttrs[i]!)) {
+          i++;
+        }
+      }
+      attrs.push({ name, raw: rawAttrs.slice(attrStart, i) });
+    } else {
+      i = nameEnd;
+      attrs.push({ name, raw: rawAttrs.slice(attrStart, nameEnd) });
+    }
+  }
+
+  return attrs;
 }
 
 function mergeOpeningTagAttrs(tagName: string, rawAttrs: string, updates: Record<string, HeadTagAttrValue>): string {
-  let attrs = rawAttrs;
+  let attrs = parseOpeningTagAttrs(rawAttrs);
   for (const [key, value] of Object.entries(updates)) {
     if (!isValidAttrName(key)) continue;
-    const existingAttrRe = new RegExp(
-      `(?:^|\\s)${escapeRegExp(key)}(?:\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s"'=<>\`]+))?`,
-      'gi',
-    );
-    attrs = attrs.replace(existingAttrRe, '');
+    const lowerKey = key.toLowerCase();
+    attrs = attrs.filter((entry) => entry.name !== lowerKey);
     if (value === undefined || value === null || value === false) continue;
     if (value === true) {
-      attrs += ` ${key}`;
+      attrs.push({ name: lowerKey, raw: key });
     } else {
-      attrs += ` ${key}="${escapeAttr(String(value))}"`;
+      attrs.push({ name: lowerKey, raw: `${key}="${escapeAttr(String(value))}"` });
     }
   }
-  const trimmed = attrs.trim();
-  return trimmed ? `<${tagName} ${trimmed}>` : `<${tagName}>`;
+  if (attrs.length === 0) return `<${tagName}>`;
+  return `<${tagName} ${attrs.map((entry) => entry.raw).join(' ')}>`;
 }
 
 function findLastMatchIndex(input: string, pattern: RegExp): number {
@@ -197,23 +301,23 @@ export function renderDocument(options: RenderDocumentOptions): string {
     htmlAttrUpdates.lang = options.lang;
   }
   if (Object.keys(htmlAttrUpdates).length > 0) {
-    const htmlOpenMatch = /<html(?=\s|>)([^>]*)>/i.exec(template);
+    const htmlOpenMatch = findOpeningTag(template, 'html');
     if (htmlOpenMatch) {
       patches.push({
-        start: htmlOpenMatch.index,
-        end: htmlOpenMatch.index + htmlOpenMatch[0].length,
-        replacement: mergeOpeningTagAttrs('html', htmlOpenMatch[1] ?? '', htmlAttrUpdates),
+        start: htmlOpenMatch.start,
+        end: htmlOpenMatch.end,
+        replacement: mergeOpeningTagAttrs('html', htmlOpenMatch.rawAttrs, htmlAttrUpdates),
       });
     }
   }
 
   if (options.head?.bodyAttrs && Object.keys(options.head.bodyAttrs).length > 0) {
-    const bodyOpenMatch = /<body(?=\s|>)([^>]*)>/i.exec(template);
+    const bodyOpenMatch = findOpeningTag(template, 'body');
     if (bodyOpenMatch) {
       patches.push({
-        start: bodyOpenMatch.index,
-        end: bodyOpenMatch.index + bodyOpenMatch[0].length,
-        replacement: mergeOpeningTagAttrs('body', bodyOpenMatch[1] ?? '', options.head.bodyAttrs),
+        start: bodyOpenMatch.start,
+        end: bodyOpenMatch.end,
+        replacement: mergeOpeningTagAttrs('body', bodyOpenMatch.rawAttrs, options.head.bodyAttrs),
       });
     }
   }
@@ -226,6 +330,8 @@ export function renderDocument(options: RenderDocumentOptions): string {
     const headCloseMatch = /<\/head>/i.exec(template);
     if (headCloseMatch) {
       patches.push({ start: headCloseMatch.index, end: headCloseMatch.index, replacement: `${headHtml}\n` });
+    } else {
+      throw new Error('Custom template has no "<!--ssr-head-->" placeholder or "</head>" tag to inject head content.');
     }
   }
 
@@ -262,6 +368,13 @@ export function renderDocument(options: RenderDocumentOptions): string {
         end: bodyCloseIdx,
         replacement: `${bodyFallbackParts.join('\n')}\n`,
       });
+    } else {
+      const missing: string[] = [];
+      if (dataIdx === -1 && dataHtml) missing.push('<!--ssr-data-->');
+      if (scriptsIdx === -1 && scriptsHtml) missing.push('<!--ssr-scripts-->');
+      throw new Error(
+        `Custom template has no ${missing.map((m) => `"${m}"`).join(' or ')} placeholder or "</body>" tag to inject content.`,
+      );
     }
   }
 
