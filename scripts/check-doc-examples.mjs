@@ -16,6 +16,7 @@ const DOC_FILES = [
   'packages/control/README.md',
   'packages/min/README.md',
   'packages/signals/README.md',
+  'packages/router/README.md',
 ];
 
 const FENCE_REGEX = /```(?:typescript|ts)\r?\n([\s\S]*?)\r?\n```/g;
@@ -87,6 +88,8 @@ try {
         '@control.ts/signals': [relFromTmp('packages/signals/dist/index.d.ts')],
         '@control.ts/signals/dnd': [relFromTmp('packages/signals/dist/dnd/index.d.ts')],
         '@control.ts/signals/*': [relFromTmp('packages/signals/dist/*.d.ts')],
+        '@control.ts/router': [relFromTmp('packages/router/dist/index.d.ts')],
+        '@control.ts/router/*': [relFromTmp('packages/router/dist/*.d.ts')],
       },
     },
     include: ['./*.ts', './ambient.d.ts'],

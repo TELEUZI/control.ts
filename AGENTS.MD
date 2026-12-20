@@ -23,6 +23,7 @@ The project is organized as a monorepo containing packages and applications:
 - **`@control.ts/control`** ([packages/control](./packages/control)): The heart of the library. Contains the base class for abstraction from HTML.
 - **`@control.ts/min`** ([packages/min](./packages/min)): Lightweight element and component factories.
 - **`@control.ts/signals`** ([packages/signals](./packages/signals)): Reactive state bindings and signals integration utilizing `@preact/signals-core`.
+- **`@control.ts/router`** ([packages/router](./packages/router)): Lightweight isomorphic client router, DOM outlet/link helpers, and optional `@control.ts/signals` adapter.
 - **`@control.ts/tags-scraper`** ([packages/tags-scraper](./packages/tags-scraper)): Scraping tool using `cheerio` to fetch the latest HTML elements from MDN and generate type/factory definitions.
 - **Shared Configs:**
   - `@control.ts/design-system` ([packages/design-system](./packages/design-system))

@@ -11,6 +11,11 @@ import { MovieCard } from './movie-card';
 import { MovieInfo } from './movie-info';
 import styles from './styles.module.scss';
 
+export interface MovieListPageOptions {
+  initialFavoriteOnly?: boolean;
+  title?: string;
+}
+
 export class MovieListPageComponent extends BaseComponent {
   private readonly isLoading = $(false);
   private readonly paginationOptions: PaginationOptions = {
@@ -19,13 +24,17 @@ export class MovieListPageComponent extends BaseComponent {
   };
   private readonly hasMore: Signal<boolean> = $(false);
 
-  private readonly favoriteOnly = $(false);
+  private readonly favoriteOnly: Signal<boolean>;
   private readonly movies: Signal<MovieWithFavorite[]> = $([]);
   private requestId = 0;
   private destroyed = false;
 
-  constructor(private readonly movieService: MovieService) {
+  constructor(
+    private readonly movieService: MovieService,
+    options?: MovieListPageOptions,
+  ) {
     super({ className: styles.movieListPage });
+    this.favoriteOnly = $(options?.initialFavoriteOnly ?? false);
 
     this.subscribe(() => {
       this.destroyed = true;
@@ -46,6 +55,7 @@ export class MovieListPageComponent extends BaseComponent {
 
     const favoriteCheckbox = input({
       type: 'checkbox',
+      checked: this.favoriteOnly.value,
       onchange: () => {
         this.favoriteOnly.value = favoriteCheckbox.checked;
       },
@@ -70,7 +80,7 @@ export class MovieListPageComponent extends BaseComponent {
     this.appendChildren([
       div(
         { className: styles.titleContainer },
-        div({ className: styles.title, txt: 'Movies' }),
+        div({ className: styles.title, txt: options?.title ?? 'Movies' }),
         div({ className: styles.favoriteSwitcher }, div({ txt: 'Favorite only' }), favoriteCheckbox),
       ),
       movieList,
@@ -123,4 +133,5 @@ export class MovieListPageComponent extends BaseComponent {
   }
 }
 
-export const MovieListPage = (movieService: MovieService) => new MovieListPageComponent(movieService);
+export const MovieListPage = (movieService: MovieService, options?: MovieListPageOptions) =>
+  new MovieListPageComponent(movieService, options);

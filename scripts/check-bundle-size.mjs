@@ -84,6 +84,18 @@ const scenarios = [
     budgetGzip: 5000,
     code: `import { $, button$ } from '@control.ts/signals';\nconst label = $('Click');\nconsole.log(button$({ txt: label, onclick: () => { label.value = 'Done'; } }));\n`,
   },
+  {
+    name: 'matchRoute (@control.ts/router/matcher)',
+    root: 'packages/router',
+    budgetGzip: 600,
+    code: `import { matchRoute } from '@control.ts/router/matcher';\nconsole.log(matchRoute('/items/:id', '/items/1'));\n`,
+  },
+  {
+    name: 'createRouter + defineRoute (@control.ts/router)',
+    root: 'packages/router',
+    budgetGzip: 2100,
+    code: `import { createRouter, defineRoute } from '@control.ts/router';\nconsole.log(createRouter({ routes: [defineRoute({ path: '/items/:id', component: ({ params }) => { throw params.id; } })] }));\n`,
+  },
 ];
 
 const results = [];
@@ -214,6 +226,22 @@ function verifyDocsSync(measuredResults) {
         { index: 2, field: 'gzipBytes', name: 'Gzipped' },
       ],
     },
+    {
+      label: 'Route matcher `matchRoute()` (`@control.ts/router/matcher`)',
+      scenario: 'matchRoute (@control.ts/router/matcher)',
+      columns: [
+        { index: 1, field: 'rawBytes', name: 'Minified' },
+        { index: 2, field: 'gzipBytes', name: 'Gzipped' },
+      ],
+    },
+    {
+      label: 'Core `createRouter()` + `defineRoute()` (`@control.ts/router`)',
+      scenario: 'createRouter + defineRoute (@control.ts/router)',
+      columns: [
+        { index: 1, field: 'rawBytes', name: 'Minified' },
+        { index: 2, field: 'gzipBytes', name: 'Gzipped' },
+      ],
+    },
   ]);
 
   checkDoc('docs/getting-started.md', [
@@ -274,6 +302,24 @@ function verifyDocsSync(measuredResults) {
     {
       label: '`button$ + Signal` (`@control.ts/signals`)',
       scenario: 'button$ + Signal (@control.ts/signals)',
+      columns: [
+        { index: 1, field: 'rawBytes', name: 'Minified (B)' },
+        { index: 2, field: 'gzipBytes', name: 'Gzipped (B)' },
+        { index: 3, field: 'budgetGzip', name: 'Budget (B)' },
+      ],
+    },
+    {
+      label: '`matchRoute` (`@control.ts/router/matcher`)',
+      scenario: 'matchRoute (@control.ts/router/matcher)',
+      columns: [
+        { index: 1, field: 'rawBytes', name: 'Minified (B)' },
+        { index: 2, field: 'gzipBytes', name: 'Gzipped (B)' },
+        { index: 3, field: 'budgetGzip', name: 'Budget (B)' },
+      ],
+    },
+    {
+      label: '`createRouter + defineRoute` (`@control.ts/router`)',
+      scenario: 'createRouter + defineRoute (@control.ts/router)',
       columns: [
         { index: 1, field: 'rawBytes', name: 'Minified (B)' },
         { index: 2, field: 'gzipBytes', name: 'Gzipped (B)' },
