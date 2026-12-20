@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { BaseComponent, div, input, label, table, td, tr } from '@control.ts/min';
+import { BaseComponent, div, input, label, option, select, table, td, tr } from '@control.ts/min';
 import { $, $$, button$, div$, span$, syncKeyedList } from '@control.ts/signals';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -730,6 +730,341 @@ describe('hydrate (@control.ts/ssr/client)', () => {
     serverBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
     expect(events).toEqual(['click', 'submit', 'click']);
     expect((window as unknown as { __CONTROL_EVENT_QUEUE__?: Event[] }).__CONTROL_EVENT_QUEUE__).toHaveLength(0);
+  });
+
+  it('deduplicates native submit and checkbox/radio input+change during event replay', () => {
+    const runScriptTag = (html: string): void => {
+      const tpl = document.createElement('template');
+      tpl.innerHTML = html;
+      new Function(tpl.content.querySelector('script')?.textContent ?? '')();
+    };
+
+    // 1. Submit button click + queued submit fires submit exactly ONCE (with and without preventDefault)
+    runScriptTag(renderEventReplayScript(['click', 'submit']));
+    const formHtml = renderToString(
+      () => {
+        const form = document.createElement('form');
+        const submitBtn = document.createElement('button');
+        submitBtn.type = 'submit';
+        submitBtn.textContent = 'Send';
+        const defaultSubmitBtn = document.createElement('button');
+        defaultSubmitBtn.textContent = 'DefaultSend';
+        const inputSubmit = document.createElement('input');
+        inputSubmit.type = 'submit';
+        form.append(submitBtn, defaultSubmitBtn, inputSubmit);
+        return form;
+      },
+      { hydrate: true },
+    ).html;
+
+    const formContainer = createContainer(formHtml);
+    const serverForm = formContainer.querySelector('form') as HTMLFormElement;
+    const serverSubmitBtn = formContainer.querySelectorAll('button')[0]!;
+    serverSubmitBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    serverForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+
+    const formEvents: string[] = [];
+    hydrate(formContainer, () => {
+      const form = document.createElement('form');
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        formEvents.push('submit');
+      });
+      const submitBtn = document.createElement('button');
+      submitBtn.type = 'submit';
+      submitBtn.textContent = 'Send';
+      submitBtn.addEventListener('click', () => formEvents.push('click'));
+      const defaultSubmitBtn = document.createElement('button');
+      defaultSubmitBtn.textContent = 'DefaultSend';
+      const inputSubmit = document.createElement('input');
+      inputSubmit.type = 'submit';
+      form.append(submitBtn, defaultSubmitBtn, inputSubmit);
+      return form;
+    });
+    expect(formEvents).toEqual(['click', 'submit']);
+
+    // Even when click calls preventDefault(), queued submit for that form is skipped
+    resetEventReplay();
+    runScriptTag(renderEventReplayScript(['click', 'submit']));
+    const preventedContainer = createContainer(formHtml);
+    const preventedForm = preventedContainer.querySelector('form') as HTMLFormElement;
+    const preventedBtn = preventedContainer.querySelectorAll('button')[1]!; // implicit submit
+    preventedBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    preventedForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+
+    const preventedEvents: string[] = [];
+    hydrate(preventedContainer, () => {
+      const form = document.createElement('form');
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        preventedEvents.push('submit');
+      });
+      const submitBtn = document.createElement('button');
+      submitBtn.type = 'submit';
+      submitBtn.textContent = 'Send';
+      const defaultSubmitBtn = document.createElement('button');
+      defaultSubmitBtn.textContent = 'DefaultSend';
+      defaultSubmitBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        preventedEvents.push('click-prevented');
+      });
+      const inputSubmit = document.createElement('input');
+      inputSubmit.type = 'submit';
+      form.append(submitBtn, defaultSubmitBtn, inputSubmit);
+      return form;
+    });
+    expect(preventedEvents).toEqual(['click-prevented']);
+
+    // 2. Checkbox click + queued input/change fires input and change at most once
+    resetEventReplay();
+    runScriptTag(renderEventReplayScript(['click', 'input', 'change']));
+    const checkHtml = renderToString(
+      () => {
+        const cb = input({ type: 'checkbox', checked: false });
+        const r = input({ type: 'radio', name: 'g', checked: false });
+        return div({}, cb, r);
+      },
+      { hydrate: true },
+    ).html;
+    const checkContainer = createContainer(checkHtml);
+    const serverCb = checkContainer.querySelector('input[type="checkbox"]') as HTMLInputElement;
+    const serverRadio = checkContainer.querySelector('input[type="radio"]') as HTMLInputElement;
+    serverCb.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    serverCb.dispatchEvent(new Event('input', { bubbles: true }));
+    serverCb.dispatchEvent(new Event('change', { bubbles: true }));
+    serverRadio.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    serverRadio.dispatchEvent(new Event('input', { bubbles: true }));
+    serverRadio.dispatchEvent(new Event('change', { bubbles: true }));
+
+    const cbLog: string[] = [];
+    const radioLog: string[] = [];
+    hydrate(checkContainer, () => {
+      const cb = input({ type: 'checkbox', checked: false });
+      cb.addEventListener('click', () => cbLog.push('click'));
+      cb.addEventListener('input', () => cbLog.push('input'));
+      cb.addEventListener('change', () => cbLog.push('change'));
+      const r = input({ type: 'radio', name: 'g', checked: false });
+      r.addEventListener('click', () => radioLog.push('click'));
+      r.addEventListener('input', () => radioLog.push('input'));
+      r.addEventListener('change', () => radioLog.push('change'));
+      return div({}, cb, r);
+    });
+    expect(cbLog.filter((e) => e === 'input').length).toBeLessThanOrEqual(1);
+    expect(cbLog.filter((e) => e === 'change').length).toBeLessThanOrEqual(1);
+    expect(radioLog.filter((e) => e === 'input').length).toBeLessThanOrEqual(1);
+    expect(radioLog.filter((e) => e === 'change').length).toBeLessThanOrEqual(1);
+    expect(serverCb.checked).toBe(true);
+    expect(serverRadio.checked).toBe(true);
+  });
+
+  it('preserves user-selected <option> in bottom-up select({}, option({ selected: true }), option({})) composition', () => {
+    const build = () => select({}, option({ value: 'a', selected: true, txt: 'A' }), option({ value: 'b', txt: 'B' }));
+    const { html } = renderToString(build, { hydrate: true });
+    const container = createContainer(html);
+    const selEl = container.querySelector('select') as HTMLSelectElement;
+    expect(selEl.value).toBe('a');
+
+    // User changes selection before hydration runs
+    selEl.options[1]!.selected = true;
+    expect(selEl.value).toBe('b');
+
+    const result = hydrate(container, build);
+    expect(result.hydrated).toBe(true);
+    expect(result.mismatches).toEqual([]);
+    expect(selEl.value).toBe('b');
+    expect(selEl.options[0]!.selected).toBe(false);
+    expect(selEl.options[1]!.selected).toBe(true);
+    expect(Object.prototype.hasOwnProperty.call(selEl, 'value')).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(selEl, 'selectedIndex')).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(selEl.options[0]!, 'selected')).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(selEl.options[1]!, 'selected')).toBe(false);
+  });
+
+  it('reconciles text nodes without duplication across append, appendChild, and insertBefore', () => {
+    // 1. appendChild(createTextNode('Hi'))
+    const buildAppendChild = () => {
+      const p = document.createElement('p');
+      p.appendChild(document.createTextNode('Hi'));
+      return p;
+    };
+    const c1 = createContainer(renderToString(buildAppendChild, { hydrate: true }).html);
+    const r1 = hydrate(c1, buildAppendChild);
+    expect(r1.hydrated).toBe(true);
+    expect(r1.mismatches).toEqual([]);
+    expect(c1.querySelector('p')?.textContent).toBe('Hi');
+    expect(c1.querySelector('p')?.childNodes.length).toBe(1);
+
+    // 2. insertBefore(createTextNode('Hi'), ref)
+    const buildInsertBefore = () => {
+      const p = document.createElement('p');
+      const ref = document.createElement('span');
+      ref.textContent = '!';
+      p.appendChild(ref);
+      p.insertBefore(document.createTextNode('Hi'), ref);
+      return p;
+    };
+    const c2 = createContainer(renderToString(buildInsertBefore, { hydrate: true }).html);
+    const r2 = hydrate(c2, buildInsertBefore);
+    expect(r2.hydrated).toBe(true);
+    expect(r2.mismatches).toEqual([]);
+    expect(c2.querySelector('p')?.textContent).toBe('Hi!');
+    expect(c2.querySelector('p')?.childNodes.length).toBe(2);
+
+    // 3. Changed text in append() patches in place instead of concatenating
+    const c3 = createContainer(
+      renderToString(
+        () => {
+          const p = document.createElement('p');
+          p.append('Server');
+          return p;
+        },
+        { hydrate: true },
+      ).html,
+    );
+    const serverP = c3.querySelector('p')!;
+    const r3 = hydrate(c3, () => {
+      const p = document.createElement('p');
+      p.append('Client');
+      return p;
+    });
+    expect(r3.hydrated).toBe(true);
+    expect(r3.app).toBe(serverP);
+    expect(serverP.textContent).toBe('Client');
+    expect(r3.mismatches).toMatchObject([{ kind: 'text', expected: 'Client', actual: 'Server' }]);
+  });
+
+  it('flags mismatched sibling order (server A B vs client B A) as structural mismatch', () => {
+    const serverHtml = renderToString(
+      () => {
+        const root = div({});
+        const a = document.createElement('span');
+        a.textContent = 'A';
+        const b = document.createElement('span');
+        b.textContent = 'B';
+        root.append(a, b);
+        return root;
+      },
+      { hydrate: true },
+    ).html;
+
+    const c1 = createContainer(serverHtml);
+    const r1 = hydrate(
+      c1,
+      () => {
+        const root = div({});
+        const a = document.createElement('span');
+        a.textContent = 'A';
+        const b = document.createElement('span');
+        b.textContent = 'B';
+        root.append(b, a);
+        return root;
+      },
+      { mismatchStrategy: 'recover' },
+    );
+    expect(r1.hydrated).toBe(false);
+    expect(r1.mismatches.some((m) => m.kind === 'unexpected-child')).toBe(true);
+    expect(c1.textContent).toBe('BA');
+
+    // insertBefore reversed order
+    const c2 = createContainer(serverHtml);
+    const r2 = hydrate(
+      c2,
+      () => {
+        const root = div({});
+        const a = document.createElement('span');
+        a.textContent = 'A';
+        const b = document.createElement('span');
+        b.textContent = 'B';
+        root.appendChild(a);
+        root.insertBefore(b, a);
+        return root;
+      },
+      { mismatchStrategy: 'recover' },
+    );
+    expect(r2.hydrated).toBe(false);
+    expect(r2.mismatches.some((m) => m.kind === 'unexpected-child')).toBe(true);
+  });
+
+  it('preserves keyboard, pointer, mouse, and input event properties during replay', () => {
+    const scriptTag = renderEventReplayScript(['keydown', 'click', 'input']);
+    const tpl = document.createElement('template');
+    tpl.innerHTML = scriptTag;
+    new Function(tpl.content.querySelector('script')?.textContent ?? '')();
+
+    const html = renderToString(() => input({ type: 'text' }), { hydrate: true }).html;
+    const container = createContainer(html);
+    const serverInput = container.querySelector('input') as HTMLInputElement;
+
+    serverInput.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Enter',
+        code: 'Enter',
+        ctrlKey: true,
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    serverInput.dispatchEvent(
+      new MouseEvent('click', { button: 2, buttons: 2, clientX: 42, clientY: 84, altKey: true, bubbles: true }),
+    );
+    serverInput.dispatchEvent(new InputEvent('input', { data: 'a', inputType: 'insertText', bubbles: true }));
+
+    let seenKey: KeyboardEvent | undefined;
+    let seenMouse: MouseEvent | undefined;
+    let seenInput: InputEvent | undefined;
+
+    hydrate(container, () => {
+      const el = input({ type: 'text' });
+      el.addEventListener('keydown', (e) => (seenKey = e));
+      el.addEventListener('click', (e) => (seenMouse = e));
+      el.addEventListener('input', (e) => (seenInput = e as InputEvent));
+      return el;
+    });
+
+    expect(seenKey).toBeInstanceOf(KeyboardEvent);
+    expect(seenKey?.key).toBe('Enter');
+    expect(seenKey?.code).toBe('Enter');
+    expect(seenKey?.ctrlKey).toBe(true);
+    expect(seenKey?.shiftKey).toBe(true);
+
+    expect(seenMouse).toBeInstanceOf(MouseEvent);
+    expect(seenMouse?.button).toBe(2);
+    expect(seenMouse?.buttons).toBe(2);
+    expect(seenMouse?.clientX).toBe(42);
+    expect(seenMouse?.clientY).toBe(84);
+    expect(seenMouse?.altKey).toBe(true);
+
+    expect(seenInput).toBeInstanceOf(InputEvent);
+    expect(seenInput?.data).toBe('a');
+    expect(seenInput?.inputType).toBe('insertText');
+  });
+
+  it('destroys Control subscriptions when onMismatch throws on a benign text mismatch', () => {
+    const html = renderToString(() => span$({ txt: 'Server' }), { hydrate: true }).html;
+    const container = createContainer(html);
+    const sig = $(0);
+    const spy = vi.fn();
+
+    expect(() =>
+      hydrate(
+        container,
+        () => {
+          const root = span$({ txt: 'Client' });
+          root.subscribe(sig.subscribe(spy));
+          return root;
+        },
+        {
+          onMismatch: () => {
+            throw new Error('benign-logger-boom');
+          },
+        },
+      ),
+    ).toThrow('benign-logger-boom');
+
+    spy.mockClear();
+    sig.value = 1;
+    expect(spy).not.toHaveBeenCalled();
   });
 });
 

@@ -100,8 +100,8 @@ All element and component factories are tree-shakable, so you only pay for the l
 | Reactive `button$()` + `Signal` (`@control.ts/signals`, incl. `@preact/signals-core`) | 12,624 B | 4,326 B |
 | Route matcher `matchRoute()` (`@control.ts/router/matcher`)                           |    645 B |   397 B |
 | Core `createRouter()` + `defineRoute()` (`@control.ts/router`)                        |  4,490 B | 1,946 B |
-| Client hydration `hydrate()` (`@control.ts/ssr/client`)                               |  8,211 B | 3,369 B |
-| Island orchestrator `hydrateIslands()` (`@control.ts/ssr/client`)                     | 10,963 B | 4,304 B |
+| Client hydration `hydrate()` (`@control.ts/ssr/client`)                               | 11,184 B | 4,363 B |
+| Island orchestrator `hydrateIslands()` (`@control.ts/ssr/client`)                     | 13,977 B | 5,298 B |
 
 Reproduce these measurements and verify bundle budgets locally with:
 

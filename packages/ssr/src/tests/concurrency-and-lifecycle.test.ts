@@ -136,4 +136,28 @@ describe('Concurrency isolation & lifecycle teardown', () => {
       }),
     ).toThrow(TypeError);
   });
+
+  it('renders and destroys cross-module Control-like objects (mixed ESM/CJS)', () => {
+    let destroyed = 0;
+    let unsubscribed = 0;
+
+    const { html } = renderToString(() => {
+      const node = div({ className: 'cjs-box', txt: 'cross-module' });
+      const controlLike = {
+        node,
+        destroy() {
+          destroyed++;
+          controlLike.unsubscribeAll();
+        },
+        unsubscribeAll() {
+          unsubscribed++;
+        },
+      };
+      return controlLike as unknown as HTMLElement;
+    });
+
+    expect(html).toBe('<div class="cjs-box">cross-module</div>');
+    expect(destroyed).toBe(1);
+    expect(unsubscribed).toBe(1);
+  });
 });

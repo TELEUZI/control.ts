@@ -107,6 +107,7 @@ export function hydrate<T extends Control | HTMLElement>(
   const doc = options.document ?? document;
   const markers = new Map<string, Node>();
   const duplicateMismatches: HydrationMismatch[] = [];
+  const dirtySelects = new Map<HTMLSelectElement, { value: string; selectedOptions: Set<HTMLOptionElement> }>();
 
   const recordMarker = (key: string, node: Node): void => {
     if (markers.has(key)) {
@@ -134,8 +135,29 @@ export function hydrate<T extends Control | HTMLElement>(
   let scanned: Node | null;
   while ((scanned = walker.nextNode())) {
     if (scanned.nodeType === 1) {
-      const ch = (scanned as Element).getAttribute('data-ch');
-      if (ch !== null) recordMarker(ch, scanned);
+      const el = scanned as Element;
+      const ch = el.getAttribute('data-ch');
+      if (ch !== null) recordMarker(ch, el);
+      if (el.localName === 'select' && el.namespaceURI === HTML_NS) {
+        const select = el as HTMLSelectElement;
+        const opts = select.options;
+        let dirty = false;
+        for (let i = 0; i < opts.length; i++) {
+          const opt = opts[i]!;
+          if (opt.selected !== opt.defaultSelected) {
+            dirty = true;
+            break;
+          }
+        }
+        if (dirty) {
+          const selectedOptions = new Set<HTMLOptionElement>();
+          for (let i = 0; i < opts.length; i++) {
+            const opt = opts[i]!;
+            if (opt.selected) selectedOptions.add(opt);
+          }
+          dirtySelects.set(select, { value: select.value, selectedOptions });
+        }
+      }
     } else if ((scanned as Comment).data.startsWith('ch:')) {
       recordMarker((scanned as Comment).data.slice(3), scanned);
     }
@@ -160,6 +182,10 @@ export function hydrate<T extends Control | HTMLElement>(
 
   const mismatches: HydrationMismatch[] = [...duplicateMismatches];
   const adopted = new Set<Node>();
+  const guardedOptions = new WeakSet<Element>();
+  const parentCursor = new WeakMap<Element, number>();
+  const lastAdoptedChild = new WeakMap<Node, Node>();
+  const textOffsets = new WeakMap<Text, number>();
   const cleanups: Array<() => void> = [];
 
   const textDesc = Object.getOwnPropertyDescriptor(Node.prototype, 'textContent');
@@ -198,18 +224,20 @@ export function hydrate<T extends Control | HTMLElement>(
     });
   };
 
+  const guardOptionElement = (opt: HTMLOptionElement): void => {
+    if (guardedOptions.has(opt)) return;
+    const getSel = findPropertyDescriptor(opt, 'selected')?.get;
+    if (!getSel) return;
+    guardedOptions.add(opt);
+    defineTemp(opt, 'selected', {
+      get: () => getSel.call(opt),
+      set() {},
+    });
+  };
+
   const guardSelectElement = (el: Element): void => {
     const select = el as HTMLSelectElement;
-    const opts = select.options;
-    let dirty = false;
-    for (let i = 0; i < opts.length; i++) {
-      const opt = opts[i]!;
-      if (opt.selected !== opt.defaultSelected) {
-        dirty = true;
-        break;
-      }
-    }
-    if (!dirty) return;
+    if (!dirtySelects.has(select)) return;
 
     const getVal = findPropertyDescriptor(select, 'value')?.get;
     if (getVal) {
@@ -219,23 +247,25 @@ export function hydrate<T extends Control | HTMLElement>(
       });
     }
 
-    const getSel = opts.length > 0 ? findPropertyDescriptor(opts[0]!, 'selected')?.get : undefined;
-    if (getSel) {
-      for (let i = 0; i < opts.length; i++) {
-        const opt = opts[i]!;
-        defineTemp(opt, 'selected', {
-          get: () => getSel.call(opt),
-          set() {},
-        });
-      }
+    const getIdx = findPropertyDescriptor(select, 'selectedIndex')?.get;
+    if (getIdx) {
+      defineTemp(select, 'selectedIndex', {
+        get: () => getIdx.call(select),
+        set() {},
+      });
+    }
+
+    const opts = select.options;
+    for (let i = 0; i < opts.length; i++) {
+      guardOptionElement(opts[i]!);
     }
   };
 
-  const isAlreadyAdoptedChild = (el: Element, child: Node): boolean => {
-    if (!adopted.has(child)) return false;
-    if (child.parentNode === el) return true;
+  const getEffectiveParent = (el: Element, child: Node): Node | null => {
+    if (!adopted.has(child)) return null;
+    if (child.parentNode === el) return el;
     const parent = child.parentNode;
-    return (
+    if (
       el.localName === 'table' &&
       el.namespaceURI === HTML_NS &&
       parent !== null &&
@@ -243,7 +273,10 @@ export function hydrate<T extends Control | HTMLElement>(
       (parent as Element).localName === 'tbody' &&
       (parent as Element).namespaceURI === HTML_NS &&
       parent.parentNode === el
-    );
+    ) {
+      return parent;
+    }
+    return null;
   };
 
   const checkChild = (child: Node, id: string, boundary: string | undefined): void => {
@@ -255,20 +288,118 @@ export function hydrate<T extends Control | HTMLElement>(
   const adoptElement = (el: Element, key: string): void => {
     adopted.add(el);
     const boundary = activeFrame().scope || undefined;
-    const textOffsets = new Map<Node, number>();
 
-    const matchExistingText = (text: string): boolean => {
-      if (text === '') return true;
-      for (let c = el.firstChild; c; c = c.nextSibling) {
-        if (c.nodeType === 3) {
-          const offset = textOffsets.get(c) ?? 0;
-          if ((c as Text).data.startsWith(text, offset)) {
-            textOffsets.set(c, offset + text.length);
-            return true;
+    const getCursor = (): number => parentCursor.get(el) ?? 0;
+    const setCursor = (idx: number): void => {
+      parentCursor.set(el, idx);
+    };
+
+    const isFollowing = (a: Node, b: Node): boolean => (a.compareDocumentPosition(b) & 4) !== 0;
+
+    const advanceCursorPast = (node: Node): void => {
+      if (node.parentNode !== el) return;
+      const idx = Array.prototype.indexOf.call(el.childNodes, node);
+      if (idx >= getCursor()) setCursor(idx + 1);
+    };
+
+    const recordOrderAndAdvance = (child: Node, effectiveParent: Node, refChild: Node | null): void => {
+      const prev = lastAdoptedChild.get(effectiveParent);
+      if (refChild !== null) {
+        if (
+          child !== refChild &&
+          (!isFollowing(child, refChild) || (prev && refChild !== prev && prev !== child && !isFollowing(prev, child)))
+        ) {
+          mismatches.push({ kind: 'unexpected-child', id: key, actual: child.nodeName, boundary, node: child });
+        }
+      } else if (prev && !isFollowing(prev, child)) {
+        mismatches.push({ kind: 'unexpected-child', id: key, actual: child.nodeName, boundary, node: child });
+      }
+      if (!prev || isFollowing(prev, child)) {
+        lastAdoptedChild.set(effectiveParent, child);
+      }
+      if (effectiveParent === el) advanceCursorPast(child);
+    };
+
+    const reconcileText = (text: string, refChild: Node | null): Text | null => {
+      if (text === '') return null;
+      const children = el.childNodes;
+      const hasRef = refChild !== null && refChild.parentNode === el;
+      const limit = hasRef ? Array.prototype.indexOf.call(children, refChild) : children.length;
+      if (limit < 0) return null;
+
+      let start = getCursor();
+      if (hasRef && start >= limit) {
+        // When inserting before an explicit reference node that already moved the
+        // append cursor forward, search back only to the nearest adopted boundary.
+        start = 0;
+        for (let i = limit - 1; i >= 0; i--) {
+          const prev = children[i]!;
+          if ((prev.nodeType === 1 || prev.nodeType === 8) && adopted.has(prev)) {
+            start = i + 1;
+            break;
           }
         }
       }
-      return false;
+
+      let candidate: { node: Text; index: number; offset: number } | undefined;
+      for (let i = start; i < limit; i++) {
+        const child = children[i]!;
+        if (child.nodeType === 3) {
+          const t = child as Text;
+          const offset = textOffsets.get(t) ?? 0;
+          if (offset >= t.data.length) continue;
+          if (t.data.startsWith(text, offset)) {
+            const nextOffset = offset + text.length;
+            textOffsets.set(t, nextOffset);
+            if (nextOffset >= t.data.length) {
+              adopted.add(t);
+              if (i + 1 > getCursor()) setCursor(i + 1);
+            } else if (i > getCursor()) {
+              setCursor(i);
+            }
+            return t;
+          }
+          candidate = { node: t, index: i, offset };
+          break;
+        }
+        if ((child.nodeType === 1 || child.nodeType === 8) && adopted.has(child)) {
+          break;
+        }
+      }
+
+      if (candidate) {
+        const { node: t, index, offset } = candidate;
+        const actual = t.data.slice(offset);
+        t.data = t.data.slice(0, offset) + text;
+        textOffsets.set(t, offset + text.length);
+        adopted.add(t);
+        if (index + 1 > getCursor()) setCursor(index + 1);
+        mismatches.push({ kind: 'text', id: key, expected: text, actual, boundary, node: t });
+        return t;
+      }
+
+      return null;
+    };
+
+    const insertWithRef = <N extends Node>(newChild: N, ref: Node | null): N => {
+      if (newChild.nodeType === 3 && !adopted.has(newChild)) {
+        const text = (newChild as unknown as Text).data;
+        if (text === '') return newChild;
+        const matched = reconcileText(text, ref);
+        if (matched) return matched as unknown as N;
+      } else {
+        const effectiveParent = getEffectiveParent(el, newChild);
+        if (effectiveParent) {
+          recordOrderAndAdvance(newChild, effectiveParent, ref);
+          return newChild;
+        }
+        checkChild(newChild, key, boundary);
+      }
+      const inserted = (
+        ref === null ? origAppendChild.call(el, newChild) : origInsertBefore.call(el, newChild, ref)
+      ) as N;
+      advanceCursorPast(inserted);
+      return inserted;
     };
 
     defineTemp(el, 'append', {
@@ -276,12 +407,12 @@ export function hydrate<T extends Control | HTMLElement>(
       value(...nodes: Array<Node | string>): void {
         for (const item of nodes) {
           if (typeof item === 'string') {
-            if (!matchExistingText(item)) origAppend.call(el, item);
-          } else if (item.nodeType === 3 && !adopted.has(item)) {
-            if (!matchExistingText((item as Text).data)) origAppend.call(el, item);
-          } else if (!isAlreadyAdoptedChild(el, item)) {
-            checkChild(item, key, boundary);
-            origAppend.call(el, item);
+            if (item !== '' && !reconcileText(item, null)) {
+              origAppend.call(el, item);
+              if (el.lastChild) advanceCursorPast(el.lastChild);
+            }
+          } else {
+            insertWithRef(item, null);
           }
         }
       },
@@ -289,20 +420,12 @@ export function hydrate<T extends Control | HTMLElement>(
 
     defineTemp(el, 'appendChild', {
       writable: true,
-      value<N extends Node>(newChild: N): N {
-        if (isAlreadyAdoptedChild(el, newChild)) return newChild;
-        checkChild(newChild, key, boundary);
-        return origAppendChild.call(el, newChild) as N;
-      },
+      value: <N extends Node>(newChild: N): N => insertWithRef(newChild, null),
     });
 
     defineTemp(el, 'insertBefore', {
       writable: true,
-      value<N extends Node>(newChild: N, refChild: Node | null): N {
-        if (isAlreadyAdoptedChild(el, newChild)) return newChild;
-        checkChild(newChild, key, boundary);
-        return origInsertBefore.call(el, newChild, refChild ?? null) as N;
-      },
+      value: <N extends Node>(newChild: N, refChild: Node | null): N => insertWithRef(newChild, refChild ?? null),
     });
 
     if (textDesc?.get && textDesc?.set) {
@@ -341,6 +464,10 @@ export function hydrate<T extends Control | HTMLElement>(
     if (el.namespaceURI === HTML_NS) {
       if (el.localName === 'input' || el.localName === 'textarea') guardFormProp(el, 'value', 'defaultValue');
       if (el.localName === 'input') guardFormProp(el, 'checked', 'defaultChecked');
+      if (el.localName === 'option') {
+        const parentSelect = el.closest('select');
+        if (parentSelect && dirtySelects.has(parentSelect)) guardOptionElement(el as HTMLOptionElement);
+      }
       if (el.localName === 'select') guardSelectElement(el);
     }
   };
@@ -442,13 +569,27 @@ export function hydrate<T extends Control | HTMLElement>(
   const hasStructural = mismatches.some((m) => m.kind !== 'text');
 
   if (!hasStructural) {
+    for (const [select, state] of dirtySelects) {
+      if (!adopted.has(select)) continue;
+      const opts = select.options;
+      for (let i = 0; i < opts.length; i++) {
+        const opt = opts[i]!;
+        const shouldBeSelected = state.selectedOptions.has(opt);
+        if (opt.selected !== shouldBeSelected) opt.selected = shouldBeSelected;
+      }
+    }
     for (const node of adopted) {
       if (node.nodeType === 1) (node as Element).removeAttribute('data-ch');
       else if (node.nodeType === 8) (node as Comment).data = '';
     }
-    if (mismatches.length > 0) options.onMismatch?.(mismatches);
-    mount(container, app);
-    replayQueuedEvents(container, replayOptions);
+    try {
+      if (mismatches.length > 0) options.onMismatch?.(mismatches);
+      mount(container, app);
+      replayQueuedEvents(container, replayOptions);
+    } catch (error) {
+      destroyIfControl(app);
+      throw error;
+    }
     return { app, hydrated: true, mismatches };
   }
 

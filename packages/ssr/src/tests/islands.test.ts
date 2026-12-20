@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { $, $$, button$ } from '@control.ts/signals';
+import { $, $$, button$, div$, input$, label$ } from '@control.ts/signals';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { hydrateIslands } from '../client';
+import { createId } from '../index';
 import { renderEventReplayScript, renderIsland } from '../server';
 
 function resetGlobals(): void {
@@ -352,6 +353,29 @@ describe('hydrateIslands (@control.ts/ssr/client)', () => {
 
     btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
     expect(hits).toEqual(['pointerdown', 'click']);
+    ctrl.destroy();
+  });
+
+  it('hydrates repeated islands of the same name with unique scopes and HTML IDs', () => {
+    const Card = () => {
+      const id = createId('name');
+      return div$({}, label$({ htmlFor: id, txt: 'Name' }), input$({ id, type: 'text' }));
+    };
+
+    const first = renderIsland('Card', Card);
+    const second = renderIsland('Card', Card);
+    document.body.innerHTML = first.html + second.html;
+
+    const inputs = Array.from(document.querySelectorAll<HTMLInputElement>('input'));
+    expect(inputs).toHaveLength(2);
+    expect(inputs[0]!.id).not.toBe(inputs[1]!.id);
+
+    const mismatches: unknown[] = [];
+    const ctrl = hydrateIslands({ Card: () => Card }, { onMismatch: (list) => mismatches.push(...list) });
+
+    expect(ctrl.hydrated.size).toBe(2);
+    expect(mismatches).toEqual([]);
+    expect(document.querySelectorAll('[data-ch]').length).toBe(0);
     ctrl.destroy();
   });
 });

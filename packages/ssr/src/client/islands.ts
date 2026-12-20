@@ -55,7 +55,8 @@ function hydrateElement(
   hydrated: Map<HTMLElement, Control | HTMLElement>,
 ): void {
   const props = parseIslandProps(el, options.serializer);
-  const result = hydrate(el, () => hydrationBoundary(`i:${name}`, () => renderer(props)), {
+  const scope = el.getAttribute('data-island-scope') ?? `i:${name}`;
+  const result = hydrate(el, () => hydrationBoundary(scope, () => renderer(props)), {
     mismatchStrategy: options.mismatchStrategy,
     onMismatch: options.onMismatch,
     onFallback: options.onFallback,

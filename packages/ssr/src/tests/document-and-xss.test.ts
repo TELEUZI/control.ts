@@ -407,4 +407,34 @@ describe('Document rendering, XSS hardening, and universal helpers', () => {
     expect(new freshErrors.SsrRedirectError('/other')).toBeInstanceOf(SsrRedirectError);
     expect(new freshErrors.SsrNotFoundError('gone')).toBeInstanceOf(SsrNotFoundError);
   });
+
+  it('skips comments, <script>, and <style> when locating closing </head> and </body> tags', () => {
+    const template = [
+      '<html>',
+      '<head>',
+      '<!-- </head> -->',
+      '<style>/* </head> */</style>',
+      '<script>const text = "</head>";</script>',
+      '</head>',
+      '<body>',
+      '<!-- </body> -->',
+      '<style>/* </body> */</style>',
+      '<script>const x = "</body>";</script>',
+      '<!--ssr-outlet-->',
+      '</body>',
+      '</html>',
+    ].join('\n');
+
+    const doc = renderDocument({
+      template,
+      html: '<main>ok</main>',
+      head: { title: 'Safe' },
+      data: { ok: true },
+      scripts: ['/app.js'],
+    });
+
+    expect(doc).toContain('<script>const text = "</head>";</script>\n<title>Safe</title>\n</head>');
+    expect(doc).toContain('<script>const x = "</body>";</script>\n<main>ok</main>\n<script id="__CONTROL_SSR_DATA__"');
+    expect(doc.endsWith('<script type="module" src="/app.js"></script>\n</body>\n</html>')).toBe(true);
+  });
 });

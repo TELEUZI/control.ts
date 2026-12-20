@@ -188,6 +188,25 @@ function findRawTextBlockEnd(input: string, start: number, lowerTag: string): nu
   return len;
 }
 
+function skipIgnoredBlock(input: string, lt: number, target: string): number {
+  const len = input.length;
+  if (input.startsWith('<!--', lt)) {
+    const commentEnd = input.indexOf('-->', lt + 4);
+    return commentEnd === -1 ? len : commentEnd + 3;
+  }
+  for (const rawTag of ['script', 'style'] as const) {
+    if (target !== rawTag && matchesTagNameAt(input, lt + 1, rawTag)) {
+      const afterName = lt + 1 + rawTag.length;
+      if (afterName < len && isTagDelimiter(input[afterName])) {
+        const openEnd = findOpeningTagEnd(input, afterName);
+        if (openEnd === -1) return len;
+        return findRawTextBlockEnd(input, openEnd + 1, rawTag);
+      }
+    }
+  }
+  return -1;
+}
+
 function findOpeningTag(input: string, tagName: string): OpeningTagMatch | null {
   const target = tagName.toLowerCase();
   const len = input.length;
@@ -197,31 +216,10 @@ function findOpeningTag(input: string, tagName: string): OpeningTagMatch | null 
     const lt = input.indexOf('<', i);
     if (lt === -1) return null;
 
-    if (input.startsWith('<!--', lt)) {
-      const commentEnd = input.indexOf('-->', lt + 4);
-      if (commentEnd === -1) return null;
-      i = commentEnd + 3;
+    const skippedTo = skipIgnoredBlock(input, lt, target);
+    if (skippedTo !== -1) {
+      i = skippedTo;
       continue;
-    }
-
-    if (target !== 'script' && matchesTagNameAt(input, lt + 1, 'script')) {
-      const afterScript = lt + 7;
-      if (afterScript < len && isTagDelimiter(input[afterScript])) {
-        const openEnd = findOpeningTagEnd(input, afterScript);
-        if (openEnd === -1) return null;
-        i = findRawTextBlockEnd(input, openEnd + 1, 'script');
-        continue;
-      }
-    }
-
-    if (target !== 'style' && matchesTagNameAt(input, lt + 1, 'style')) {
-      const afterStyle = lt + 6;
-      if (afterStyle < len && isTagDelimiter(input[afterStyle])) {
-        const openEnd = findOpeningTagEnd(input, afterStyle);
-        if (openEnd === -1) return null;
-        i = findRawTextBlockEnd(input, openEnd + 1, 'style');
-        continue;
-      }
     }
 
     if (matchesTagNameAt(input, lt + 1, target)) {
@@ -245,6 +243,41 @@ function findOpeningTag(input: string, tagName: string): OpeningTagMatch | null 
   }
 
   return null;
+}
+
+function findClosingTag(input: string, tagName: string, options: { last?: boolean } = {}): number {
+  const target = tagName.toLowerCase();
+  const len = input.length;
+  let i = 0;
+  let matchIndex = -1;
+
+  while (i < len) {
+    const lt = input.indexOf('<', i);
+    if (lt === -1) break;
+
+    const skippedTo = skipIgnoredBlock(input, lt, target);
+    if (skippedTo !== -1) {
+      i = skippedTo;
+      continue;
+    }
+
+    if (input[lt + 1] === '/' && matchesTagNameAt(input, lt + 2, target)) {
+      const afterName = lt + 2 + target.length;
+      if (afterName < len && (isAsciiWhitespace(input[afterName]!) || input[afterName] === '>')) {
+        const closeEnd = input.indexOf('>', afterName);
+        if (closeEnd !== -1) {
+          if (!options.last) return lt;
+          matchIndex = lt;
+          i = closeEnd + 1;
+          continue;
+        }
+      }
+    }
+
+    i = lt + 1;
+  }
+
+  return matchIndex;
 }
 
 function parseOpeningTagAttrs(rawAttrs: string): ParsedAttr[] {
@@ -315,15 +348,6 @@ function mergeOpeningTagAttrs(tagName: string, rawAttrs: string, updates: Record
   }
   if (attrs.length === 0) return `<${tagName}>`;
   return `<${tagName} ${attrs.map((entry) => entry.raw).join(' ')}>`;
-}
-
-function findLastMatchIndex(input: string, pattern: RegExp): number {
-  let lastIndex = -1;
-  let match: RegExpExecArray | null;
-  while ((match = pattern.exec(input)) !== null) {
-    lastIndex = match.index;
-  }
-  return lastIndex;
 }
 
 /**
@@ -400,9 +424,9 @@ export function renderDocument(options: RenderDocumentOptions): string {
   if (headIdx !== -1) {
     patches.push({ start: headIdx, end: headIdx + headMarker.length, replacement: headHtml });
   } else if (headHtml) {
-    const headCloseMatch = /<\/head>/i.exec(template);
-    if (headCloseMatch) {
-      patches.push({ start: headCloseMatch.index, end: headCloseMatch.index, replacement: `${headHtml}\n` });
+    const headCloseIdx = findClosingTag(template, 'head');
+    if (headCloseIdx !== -1) {
+      patches.push({ start: headCloseIdx, end: headCloseIdx, replacement: `${headHtml}\n` });
     } else {
       throw new Error('Custom template has no "<!--ssr-head-->" placeholder or "</head>" tag to inject head content.');
     }
@@ -434,7 +458,7 @@ export function renderDocument(options: RenderDocumentOptions): string {
   }
 
   if (bodyFallbackParts.length > 0) {
-    const bodyCloseIdx = findLastMatchIndex(template, /<\/body>/gi);
+    const bodyCloseIdx = findClosingTag(template, 'body', { last: true });
     if (bodyCloseIdx !== -1) {
       patches.push({
         start: bodyCloseIdx,

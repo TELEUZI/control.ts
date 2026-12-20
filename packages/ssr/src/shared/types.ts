@@ -66,6 +66,8 @@ export interface RenderIslandOptions {
   hydrate?: IslandTrigger;
   /** Media query emitted in `data-hydrate-media` when `hydrate === 'media'`. */
   media?: string;
+  /** Optional explicit instance identifier to disambiguate repeated islands of the same name. */
+  instanceId?: string;
   /** JSON-serializable props emitted in `data-island-props`. */
   props?: Record<string, unknown>;
   /** Wrapper element tag name. Defaults to `'div'`. */

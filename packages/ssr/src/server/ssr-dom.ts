@@ -666,10 +666,16 @@ class _SsrElement extends _SsrNode {
   }
 }
 
+const SKIPPED_DEFAULT_ATTRS = new Set(['defaultvalue', 'defaultchecked', 'defaultselected']);
+
 class _SsrHtmlElement extends _SsrElement {
   private _value = '';
   private _hasValue = false;
+  private _defaultValue: string | undefined;
+  private _hasChecked = false;
+  private _defaultChecked: boolean | undefined;
   private _selected: boolean | undefined;
+  private _defaultSelected: boolean | undefined;
 
   constructor(
     ownerDocument: SsrDocument,
@@ -724,12 +730,45 @@ class _SsrHtmlElement extends _SsrElement {
     }
   }
 
+  public get defaultValue(): string {
+    if (this.localName === 'textarea') {
+      return this._defaultValue ?? this.textContent;
+    }
+    return this._defaultValue ?? this.getAttribute('value') ?? '';
+  }
+
+  public set defaultValue(val: string) {
+    const next = val == null ? '' : String(val);
+    this._defaultValue = next;
+    if (this.localName === 'textarea') {
+      if (!this._hasValue) {
+        this.textContent = next;
+      }
+      return;
+    }
+    if (this.localName === 'input' && (this.getAttribute('type') ?? '').toLowerCase() !== 'file' && !this._hasValue) {
+      this._attributes.set('value', next);
+    }
+  }
+
   public get checked(): boolean {
     return this._attributes.has('checked');
   }
 
   public set checked(val: boolean) {
+    this._hasChecked = true;
     this.setBooleanAttr('checked', val);
+  }
+
+  public get defaultChecked(): boolean {
+    return this._defaultChecked ?? this._attributes.has('checked');
+  }
+
+  public set defaultChecked(val: boolean) {
+    this._defaultChecked = Boolean(val);
+    if (!this._hasChecked) {
+      this.setBooleanAttr('checked', val);
+    }
   }
 
   public get selected(): boolean {
@@ -740,6 +779,17 @@ class _SsrHtmlElement extends _SsrElement {
   public set selected(val: boolean) {
     this._selected = Boolean(val);
     this.setBooleanAttr('selected', val);
+  }
+
+  public get defaultSelected(): boolean {
+    return this._defaultSelected ?? this._attributes.has('selected');
+  }
+
+  public set defaultSelected(val: boolean) {
+    this._defaultSelected = Boolean(val);
+    if (this._selected === undefined) {
+      this.setBooleanAttr('selected', val);
+    }
   }
 
   public get disabled(): boolean {
@@ -1241,7 +1291,7 @@ class _SsrHtmlElement extends _SsrElement {
   private serializeHtmlAttributes(selectValue?: string | null): string {
     const attrs = new Map<string, string | true>();
     for (const [key, value] of this._attributes) {
-      if (!isValidAttrName(key)) continue;
+      if (!isValidAttrName(key) || SKIPPED_DEFAULT_ATTRS.has(key)) continue;
       if (this.localName === 'textarea' && key === 'value') continue;
       if (this.localName === 'select' && key === 'value') continue;
       if (this.localName === 'input' && key === 'value' && (this.getAttribute('type') ?? '').toLowerCase() === 'file') {
@@ -1269,7 +1319,7 @@ class _SsrHtmlElement extends _SsrElement {
         continue;
       }
       const attrName = PROP_TO_ATTR[key] ?? key.toLowerCase();
-      if (attrName.startsWith('on') || !isValidAttrName(attrName)) continue;
+      if (attrName.startsWith('on') || !isValidAttrName(attrName) || SKIPPED_DEFAULT_ATTRS.has(attrName)) continue;
       if (this.localName === 'textarea' && attrName === 'value') continue;
       if (this.localName === 'select' && attrName === 'value') continue;
       if (
@@ -1382,11 +1432,18 @@ class _SsrDocument extends _SsrNode {
   public nodeCount = 0;
 
   private readonly boundaryStack: BoundaryFrame[];
+  private readonly islandCounts = new Map<string, number>();
 
   constructor(options: { hydrate?: boolean } = {}) {
     super(null as unknown as SsrDocument, SsrNode.DOCUMENT_NODE, '#document');
     this.hydrateMarkers = options.hydrate ?? false;
     this.boundaryStack = [{ scope: '', markerCounter: 0, idCounter: 0 }];
+  }
+
+  public nextIslandInstance(name: string): number {
+    const current = this.islandCounts.get(name) ?? 0;
+    this.islandCounts.set(name, current + 1);
+    return current;
   }
 
   private get activeFrame(): BoundaryFrame {

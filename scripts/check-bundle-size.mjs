@@ -99,13 +99,13 @@ const scenarios = [
   {
     name: 'hydrate (@control.ts/ssr/client)',
     root: 'packages/ssr',
-    budgetGzip: 3600,
+    budgetGzip: 4600,
     code: `import { hydrate } from '@control.ts/ssr/client';\nconsole.log(hydrate(document.body, () => document.createElement('div')));\n`,
   },
   {
     name: 'hydrateIslands (@control.ts/ssr/client)',
     root: 'packages/ssr',
-    budgetGzip: 4600,
+    budgetGzip: 5600,
     code: `import { hydrateIslands } from '@control.ts/ssr/client';\nconsole.log(hydrateIslands({ counter: () => () => document.createElement('div') }));\n`,
   },
 ];
