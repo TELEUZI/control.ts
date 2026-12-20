@@ -13,6 +13,7 @@
     "lint:fix": "eslint --fix ./src"
   },
   "dependencies": {
+    "@control.ts/router": "workspace:*",
     "@control.ts/signals": "workspace:*"
   },
   "devDependencies": {

@@ -1,0 +1,73 @@
+{
+  "name": "@control.ts/router",
+  "description": "Lightweight isomorphic client router and optional signals adapter for control.ts.",
+  "version": "0.1.0",
+  "author": "Yauheni Tsurankou <ikk.pott@gmail.com> (https://github.com/TELEUZI)",
+  "repository": {
+    "directory": "packages/router",
+    "type": "git",
+    "url": "https://github.com/TELEUZI/control.ts.git"
+  },
+  "scripts": {
+    "dev": "tsc --noEmit --watch",
+    "build": "vite build && tsc --project tsconfig.build.json --declaration --emitDeclarationOnly --outDir dist",
+    "clean": "rm -rf .turbo && rm -rf node_modules && rm -rf dist",
+    "test": "vitest",
+    "test:run": "vitest run",
+    "coverage": "vitest run --coverage",
+    "lint": "eslint ./src ./type-tests",
+    "lint:fix": "eslint --fix ./src ./type-tests",
+    "type-check": "tsc --noEmit && tsc -p type-tests/tsconfig.json",
+    "bench": "vitest bench --run --passWithNoTests"
+  },
+  "dependencies": {
+    "@control.ts/control": "workspace:*"
+  },
+  "peerDependencies": {
+    "@control.ts/signals": ">=0.2.0"
+  },
+  "peerDependenciesMeta": {
+    "@control.ts/signals": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@control.ts/eslint-config": "workspace:*",
+    "@control.ts/signals": "workspace:*",
+    "@control.ts/typescript-config": "workspace:*",
+    "@vitest/coverage-v8": "^4.1.8",
+    "eslint": "^10.4.1",
+    "jsdom": "^29.1.1",
+    "typescript": "^6.0.3",
+    "vite": "^8.1.7",
+    "vitest": "^4.1.8"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "require": "./dist/index.js",
+      "import": "./dist/index.mjs"
+    },
+    "./matcher": {
+      "types": "./dist/matcher.d.ts",
+      "require": "./dist/matcher.js",
+      "import": "./dist/matcher.mjs"
+    },
+    "./signals": {
+      "types": "./dist/signals.d.ts",
+      "require": "./dist/signals.js",
+      "import": "./dist/signals.mjs"
+    }
+  },
+  "main": "./dist/index.js",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.ts",
+  "sideEffects": false,
+  "license": "MIT",
+  "files": [
+    "dist/**"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
+}

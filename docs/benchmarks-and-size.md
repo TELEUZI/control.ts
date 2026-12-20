@@ -20,13 +20,15 @@ This document records reproducible bundle-size budgets and microbenchmark measur
 
 Measured via `pnpm run check:size` (`scripts/check-bundle-size.mjs`, Vite production build, `target: 'es2020'`, minified + Node `gzipSync`):
 
-| Scenario                                   | Minified (B) | Gzipped (B) | Budget (B) | Status |
-| ------------------------------------------ | -----------: | ----------: | ---------: | ------ |
-| `div` (`@control.ts/min`)                  |        1,088 |         538 |        700 | PASS   |
-| `div` (`@control.ts/min/element-tags`)     |        1,088 |         538 |        700 | PASS   |
-| `menu + mount` (`@control.ts/min`)         |        1,984 |         935 |      1,700 | PASS   |
-| `div$` (`@control.ts/min`)                 |        6,080 |       2,202 |      2,400 | PASS   |
-| `button$ + Signal` (`@control.ts/signals`) |       12,579 |       4,287 |      5,000 | PASS   |
+| Scenario                                            | Minified (B) | Gzipped (B) | Budget (B) | Status |
+| --------------------------------------------------- | -----------: | ----------: | ---------: | ------ |
+| `div` (`@control.ts/min`)                           |        1,088 |         538 |        700 | PASS   |
+| `div` (`@control.ts/min/element-tags`)              |        1,088 |         538 |        700 | PASS   |
+| `menu + mount` (`@control.ts/min`)                  |        1,984 |         935 |      1,700 | PASS   |
+| `div$` (`@control.ts/min`)                          |        6,080 |       2,202 |      2,400 | PASS   |
+| `button$ + Signal` (`@control.ts/signals`)          |       12,579 |       4,287 |      5,000 | PASS   |
+| `matchRoute` (`@control.ts/router/matcher`)         |          645 |         397 |        600 | PASS   |
+| `createRouter + defineRoute` (`@control.ts/router`) |        4,490 |       1,946 |      2,100 | PASS   |
 
 - **Tree-shaking check**: `div (@control.ts/min)` vs `div (@control.ts/min/element-tags)` delta is `+0 B` (limit `+32 B`).
 

@@ -155,3 +155,4 @@ widget.destroy();
 - [`@control.ts/control` README](../packages/control/README.md)
 - [`@control.ts/min` README](../packages/min/README.md)
 - [`@control.ts/signals` README](../packages/signals/README.md)
+- [`@control.ts/router` README](../packages/router/README.md)

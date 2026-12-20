@@ -1,8 +1,8 @@
-import { BaseComponent, main$ } from '@control.ts/signals';
-import { movieService } from '@services/movie.service';
+import { RouterOutlet$ } from '@control.ts/router/signals';
+import { BaseComponent } from '@control.ts/signals';
 
 import { Header } from './components/header/header';
-import { MovieListPage } from './pages/movie-list';
+import { appRouter } from './router';
 
 class PageWrapperComponent extends BaseComponent {
   constructor() {
@@ -11,8 +11,8 @@ class PageWrapperComponent extends BaseComponent {
       {
         className: 'page-wrapper',
       },
-      Header(),
-      main$({ className: 'main' }, MovieListPage(movieService)),
+      Header(appRouter),
+      RouterOutlet$(appRouter, { tag: 'main', className: 'main' }),
     );
   }
 }
