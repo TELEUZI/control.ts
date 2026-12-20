@@ -1,0 +1,8 @@
+{
+  "extends": "@control.ts/typescript-config/base.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "include": ["src/**/*.ts", "vite.config.mts"],
+  "exclude": ["dist", "node_modules"]
+}
