@@ -41,6 +41,9 @@ The project is organized as a monorepo containing packages and applications:
 
 ## Common Development Commands
 
+Open pull requests against `main`. Follow the [release guide](.changeset/README.md)
+for changesets, versioning, and npm trusted publishing.
+
 All tasks are managed via `pnpm` and `turbo`.
 
 | Command                     | Action                                                            | Scope                                     |
