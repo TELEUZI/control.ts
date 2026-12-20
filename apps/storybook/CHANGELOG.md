@@ -1,5 +1,14 @@
 # @control.ts/storybook
 
+## 0.0.9
+
+### Patch Changes
+
+- Updated dependencies [bfc43d2]
+  - @control.ts/control@0.1.0
+  - @control.ts/signals@0.2.0
+  - @control.ts/design-system@0.0.9
+
 ## 0.0.8
 
 ### Patch Changes
