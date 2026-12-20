@@ -96,6 +96,18 @@ const scenarios = [
     budgetGzip: 2100,
     code: `import { createRouter, defineRoute } from '@control.ts/router';\nconsole.log(createRouter({ routes: [defineRoute({ path: '/items/:id', component: ({ params }) => { throw params.id; } })] }));\n`,
   },
+  {
+    name: 'hydrate (@control.ts/ssr/client)',
+    root: 'packages/ssr',
+    budgetGzip: 3600,
+    code: `import { hydrate } from '@control.ts/ssr/client';\nconsole.log(hydrate(document.body, () => document.createElement('div')));\n`,
+  },
+  {
+    name: 'hydrateIslands (@control.ts/ssr/client)',
+    root: 'packages/ssr',
+    budgetGzip: 4600,
+    code: `import { hydrateIslands } from '@control.ts/ssr/client';\nconsole.log(hydrateIslands({ counter: () => () => document.createElement('div') }));\n`,
+  },
 ];
 
 const results = [];
@@ -242,6 +254,22 @@ function verifyDocsSync(measuredResults) {
         { index: 2, field: 'gzipBytes', name: 'Gzipped' },
       ],
     },
+    {
+      label: 'Client hydration `hydrate()` (`@control.ts/ssr/client`)',
+      scenario: 'hydrate (@control.ts/ssr/client)',
+      columns: [
+        { index: 1, field: 'rawBytes', name: 'Minified' },
+        { index: 2, field: 'gzipBytes', name: 'Gzipped' },
+      ],
+    },
+    {
+      label: 'Island orchestrator `hydrateIslands()` (`@control.ts/ssr/client`)',
+      scenario: 'hydrateIslands (@control.ts/ssr/client)',
+      columns: [
+        { index: 1, field: 'rawBytes', name: 'Minified' },
+        { index: 2, field: 'gzipBytes', name: 'Gzipped' },
+      ],
+    },
   ]);
 
   checkDoc('docs/getting-started.md', [
@@ -320,6 +348,24 @@ function verifyDocsSync(measuredResults) {
     {
       label: '`createRouter + defineRoute` (`@control.ts/router`)',
       scenario: 'createRouter + defineRoute (@control.ts/router)',
+      columns: [
+        { index: 1, field: 'rawBytes', name: 'Minified (B)' },
+        { index: 2, field: 'gzipBytes', name: 'Gzipped (B)' },
+        { index: 3, field: 'budgetGzip', name: 'Budget (B)' },
+      ],
+    },
+    {
+      label: '`hydrate` (`@control.ts/ssr/client`)',
+      scenario: 'hydrate (@control.ts/ssr/client)',
+      columns: [
+        { index: 1, field: 'rawBytes', name: 'Minified (B)' },
+        { index: 2, field: 'gzipBytes', name: 'Gzipped (B)' },
+        { index: 3, field: 'budgetGzip', name: 'Budget (B)' },
+      ],
+    },
+    {
+      label: '`hydrateIslands` (`@control.ts/ssr/client`)',
+      scenario: 'hydrateIslands (@control.ts/ssr/client)',
       columns: [
         { index: 1, field: 'rawBytes', name: 'Minified (B)' },
         { index: 2, field: 'gzipBytes', name: 'Gzipped (B)' },

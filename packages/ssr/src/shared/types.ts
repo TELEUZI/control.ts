@@ -29,6 +29,7 @@ export interface DataSerializer {
 }
 
 export interface SsrPayload<T = unknown> {
+  v?: 1;
   path: string;
   data?: T;
   head?: HeadConfig;
@@ -45,6 +46,7 @@ export interface HydrationMismatch {
   expected?: string;
   actual?: string;
   boundary?: string;
+  node?: Node;
 }
 
 export interface RenderToStringOptions {

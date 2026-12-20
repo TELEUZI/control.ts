@@ -211,10 +211,10 @@ describe('Document rendering, XSS hardening, and universal helpers', () => {
     expect(() => renderDocument({ template: '<html><body></body></html>', html: '<p>x</p>' })).toThrow(/ssr-outlet/);
   });
 
-  it('exposes cleanup stop hook and optional nonce in renderEventReplayScript', () => {
+  it('exposes cleanup stop hook, paused flag, and optional nonce in renderEventReplayScript', () => {
     const script = renderEventReplayScript(['click', 'input'], { nonce: 'abc"123' });
     expect(script).toContain('<script nonce="abc&quot;123">');
-    expect(script).toContain('window.__CONTROL_EVENT_REPLAY__={queue:q,stop:function()');
+    expect(script).toContain('window.__CONTROL_EVENT_REPLAY__={queue:q,paused:false,stop:function()');
     expect(script).toContain('document.removeEventListener');
   });
 

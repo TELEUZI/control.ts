@@ -1,4 +1,4 @@
-import { assertSyncBoundaryResult } from '../shared/context';
+import { assertSyncBoundaryResult, isValidBoundaryScope } from '../shared/context';
 import {
   escapeAttr,
   escapeComment,
@@ -119,16 +119,7 @@ function attrToDatasetProp(attr: string): string {
   return attr.slice(5).replace(/-([a-z])/g, (_, ch: string) => ch.toUpperCase());
 }
 
-export function isValidBoundaryScope(scope: string): boolean {
-  if (scope.length === 0 || scope.includes('--')) return false;
-  for (let i = 0; i < scope.length; i++) {
-    const code = scope.charCodeAt(i);
-    if (code <= 0x20 || (code >= 0x7f && code <= 0x9f)) {
-      return false;
-    }
-  }
-  return !/\s/.test(scope);
-}
+export { isValidBoundaryScope };
 
 class _SsrNode {
   public static readonly ELEMENT_NODE = 1;

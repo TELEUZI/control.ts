@@ -1,0 +1,782 @@
+// @vitest-environment jsdom
+import { BaseComponent, div, input, label, table, td, tr } from '@control.ts/min';
+import { $, $$, button$, div$, span$, syncKeyedList } from '@control.ts/signals';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { hydrate, HydrationMismatchError, readSsrData, replayQueuedEvents } from '../client';
+import { createId, hydrationBoundary, isServer } from '../index';
+import { renderEventReplayScript, renderToString, serializeSsrData } from '../server';
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function createContainer(html: string): HTMLDivElement {
+  const el = document.createElement('div');
+  el.innerHTML = html;
+  document.body.appendChild(el);
+  return el;
+}
+
+function resetEventReplay(): void {
+  const win = window as unknown as {
+    __CONTROL_EVENT_REPLAY__?: { queue: Event[]; stop: () => void };
+    __CONTROL_EVENT_QUEUE__?: Event[];
+  };
+  win.__CONTROL_EVENT_REPLAY__?.stop();
+  delete win.__CONTROL_EVENT_REPLAY__;
+  delete win.__CONTROL_EVENT_QUEUE__;
+}
+
+afterEach(() => {
+  document.body.innerHTML = '';
+  resetEventReplay();
+});
+
+describe('hydrate (@control.ts/ssr/client)', () => {
+  it('preserves live DOM node identity, strips data-ch markers, and keeps focus', () => {
+    const build = () =>
+      div$(
+        { className: 'card' },
+        label({ htmlFor: 'name-input', txt: 'Name' }),
+        input({ id: 'name-input', type: 'text', value: 'Ada' }),
+        button$({ type: 'button', txt: 'Save' }),
+      );
+
+    const { html } = renderToString(build, { hydrate: true });
+    const container = createContainer(html);
+
+    const serverCard = container.firstElementChild as HTMLElement;
+    const serverLabel = container.querySelector('label') as HTMLLabelElement;
+    const serverInput = container.querySelector('input') as HTMLInputElement;
+    const serverButton = container.querySelector('button') as HTMLButtonElement;
+    serverInput.focus();
+    expect(document.activeElement).toBe(serverInput);
+
+    const result = hydrate(container, build);
+    expect(result.hydrated).toBe(true);
+    expect(result.mismatches).toEqual([]);
+    expect(result.app.node).toBe(serverCard);
+    expect(container.querySelector('label')).toBe(serverLabel);
+    expect(container.querySelector('input')).toBe(serverInput);
+    expect(container.querySelector('button')).toBe(serverButton);
+    expect(document.activeElement).toBe(serverInput);
+    expect(container.querySelectorAll('[data-ch]').length).toBe(0);
+  });
+
+  it('hydrates SVG elements with exact namespace and localName casing', () => {
+    const build = () => {
+      const svg = document.createElementNS(SVG_NS, 'svg');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      const defs = document.createElementNS(SVG_NS, 'defs');
+      const grad = document.createElementNS(SVG_NS, 'linearGradient');
+      grad.setAttribute('id', 'g1');
+      const path = document.createElementNS(SVG_NS, 'path');
+      path.setAttribute('d', 'M0 0h24v24H0z');
+      defs.append(grad);
+      svg.append(defs, path);
+      return svg as unknown as HTMLElement;
+    };
+
+    const { html } = renderToString(build, { hydrate: true });
+    const container = createContainer(html);
+    const serverSvg = container.querySelector('svg');
+    const serverGrad = container.querySelector('linearGradient');
+    const serverPath = container.querySelector('path');
+
+    const result = hydrate(container, build);
+    expect(result.hydrated).toBe(true);
+    expect(result.mismatches).toEqual([]);
+    expect(result.app).toBe(serverSvg);
+    expect(container.querySelector('linearGradient')).toBe(serverGrad);
+    expect(container.querySelector('path')).toBe(serverPath);
+    expect(container.querySelector('linearGradient')?.namespaceURI).toBe(SVG_NS);
+    expect(container.querySelectorAll('[data-ch]').length).toBe(0);
+  });
+
+  it('preserves plain element closures created before their parent container', () => {
+    let readChecked: (() => boolean) | undefined;
+    const build = () => {
+      const checkbox = input({ type: 'checkbox' });
+      const checkBtn = button$({
+        type: 'button',
+        txt: 'Check',
+        onclick: () => {
+          readChecked = () => checkbox.checked;
+        },
+      });
+      return div$({}, checkbox, checkBtn);
+    };
+
+    const { html } = renderToString(build, { hydrate: true });
+    const container = createContainer(html);
+    const serverCheckbox = container.querySelector('input') as HTMLInputElement;
+    const serverButton = container.querySelector('button') as HTMLButtonElement;
+
+    const result = hydrate(container, build);
+    expect(result.hydrated).toBe(true);
+
+    serverCheckbox.checked = true;
+    serverButton.click();
+    expect(readChecked?.()).toBe(true);
+  });
+
+  it('preserves pre-hydration user input values and cleans up guards afterwards', () => {
+    const build = () => {
+      const text = input({ type: 'text', value: 'server' });
+      const checkbox = input({ type: 'checkbox', checked: false });
+      const area = document.createElement('textarea');
+      area.value = 'initial';
+      return div({}, text, checkbox, area);
+    };
+
+    const { html } = renderToString(build, { hydrate: true });
+    const container = createContainer(html);
+    const textEl = container.querySelector('input[type="text"]') as HTMLInputElement;
+    const checkEl = container.querySelector('input[type="checkbox"]') as HTMLInputElement;
+    const areaEl = container.querySelector('textarea') as HTMLTextAreaElement;
+
+    textEl.value = 'user typed';
+    checkEl.checked = true;
+    areaEl.value = 'user note';
+
+    const result = hydrate(container, build);
+    expect(result.hydrated).toBe(true);
+    expect(textEl.value).toBe('user typed');
+    expect(checkEl.checked).toBe(true);
+    expect(areaEl.value).toBe('user note');
+
+    // Own-property guards must be removed after hydrate() finishes.
+    expect(Object.prototype.hasOwnProperty.call(textEl, 'value')).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(checkEl, 'checked')).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(areaEl, 'value')).toBe(false);
+
+    textEl.value = 'updated programmatically';
+    checkEl.checked = false;
+    areaEl.value = 'updated note';
+    expect(textEl.value).toBe('updated programmatically');
+    expect(checkEl.checked).toBe(false);
+    expect(areaEl.value).toBe('updated note');
+  });
+
+  it('attaches Control listeners to live server nodes and cleans them up on destroy()', () => {
+    const onClick = vi.fn();
+    const build = () => {
+      const btn = button$({ txt: 'Press' });
+      btn.on('click', onClick);
+      return btn;
+    };
+
+    const { html } = renderToString(build, { hydrate: true });
+    const container = createContainer(html);
+    const serverBtn = container.querySelector('button') as HTMLButtonElement;
+
+    const { app, hydrated } = hydrate(container, build);
+    expect(hydrated).toBe(true);
+    expect(app.node).toBe(serverBtn);
+
+    serverBtn.click();
+    expect(onClick).toHaveBeenCalledTimes(1);
+
+    app.destroy();
+    serverBtn.click();
+    expect(onClick).toHaveBeenCalledTimes(1);
+  });
+
+  it('hydrates signals reactive props, conditional child slots, and mixed leading text', () => {
+    const createApp = () => {
+      const count = $(0);
+      const cls = $('idle');
+      const show = $(true);
+      const root = div$({ className: cls, txt: $$(() => `Count: ${count.value}`) }, () =>
+        show.value ? span$({ className: 'badge', txt: 'Active' }) : null,
+      );
+      return { root, count, cls, show };
+    };
+
+    const { html } = renderToString(() => createApp().root, { hydrate: true });
+    const container = createContainer(html);
+    const serverBadge = container.querySelector('.badge');
+
+    let client!: ReturnType<typeof createApp>;
+    const result = hydrate(container, () => {
+      client = createApp();
+      return client.root;
+    });
+    expect(result.hydrated).toBe(true);
+    expect(result.mismatches).toEqual([]);
+    expect(container.querySelector('.badge')).toBe(serverBadge);
+
+    // Comment anchor data must be reset.
+    const comments: Comment[] = [];
+    const walker = document.createTreeWalker(container, NodeFilter.SHOW_COMMENT);
+    let node: Node | null;
+    while ((node = walker.nextNode())) comments.push(node as Comment);
+    expect(comments.every((c) => c.data === '')).toBe(true);
+
+    client.cls.value = 'active';
+    client.show.value = false;
+    expect(container.firstElementChild?.className).toBe('active');
+    expect(container.querySelector('.badge')).toBeNull();
+
+    client.show.value = true;
+    expect(container.querySelector('.badge')?.textContent).toBe('Active');
+    client.root.destroy();
+  });
+
+  it('patches benign leaf text mismatches in place without destroying DOM nodes', () => {
+    const { html } = renderToString(() => span$({ txt: 'Server' }), { hydrate: true });
+    const container = createContainer(html);
+    const serverSpan = container.querySelector('span') as HTMLSpanElement;
+    const onMismatch = vi.fn();
+
+    const result = hydrate(container, () => span$({ txt: 'Client' }), { onMismatch });
+    expect(result.hydrated).toBe(true);
+    expect(result.app.node).toBe(serverSpan);
+    expect(serverSpan.textContent).toBe('Client');
+    expect(onMismatch).toHaveBeenCalledTimes(1);
+    expect(result.mismatches).toMatchObject([{ kind: 'text', id: '0', expected: 'Client', actual: 'Server' }]);
+  });
+
+  it('hydrates syncKeyedList with exact row identity and supports live reorder/add/remove', () => {
+    interface Row {
+      id: number;
+      label: string;
+    }
+
+    const createList = (initial: Row[]) => {
+      const items = $(initial);
+      const list = div$({ className: 'list' });
+      syncKeyedList(list, {
+        items,
+        key: (item) => item.id,
+        render: (item) => div$({ 'data-id': item.id, txt: item.label }),
+      });
+      return { list, items };
+    };
+
+    const initial: Row[] = [
+      { id: 1, label: 'Alpha' },
+      { id: 2, label: 'Beta' },
+      { id: 3, label: 'Gamma' },
+    ];
+    const { html } = renderToString(() => createList(initial).list, { hydrate: true });
+    const container = createContainer(html);
+    const serverRows = Array.from(container.querySelectorAll('[data-id]'));
+
+    let client!: ReturnType<typeof createList>;
+    const result = hydrate(container, () => {
+      client = createList(initial);
+      return client.list;
+    });
+    expect(result.hydrated).toBe(true);
+    expect(result.mismatches).toEqual([]);
+    expect(Array.from(container.querySelectorAll('[data-id]'))).toEqual(serverRows);
+
+    client.items.value = [
+      { id: 3, label: 'Gamma' },
+      { id: 1, label: 'Alpha' },
+      { id: 4, label: 'Delta' },
+    ];
+    const updated = Array.from(container.querySelectorAll('[data-id]'));
+    expect(updated.map((el) => el.textContent)).toEqual(['Gamma', 'Alpha', 'Delta']);
+    expect(updated[0]).toBe(serverRows[2]);
+    expect(updated[1]).toBe(serverRows[0]);
+    client.list.destroy();
+  });
+
+  it('handles HTML5 implicit <tbody> insertion cleanly', () => {
+    const build = () => table({}, tr({}, td({ txt: 'Cell' })));
+    const { html } = renderToString(build, { hydrate: true });
+    const container = createContainer(html);
+    const serverTable = container.querySelector('table') as HTMLTableElement;
+    const serverTr = container.querySelector('tr');
+    const serverTd = container.querySelector('td');
+
+    expect(container.querySelector('tbody')).not.toBeNull();
+    const result = hydrate(container, build);
+    expect(result.hydrated).toBe(true);
+    expect(result.mismatches).toEqual([]);
+    expect(serverTable.tBodies[0]?.rows.length).toBe(1);
+    expect(container.querySelector('tr')).toBe(serverTr);
+    expect(container.querySelector('td')).toBe(serverTd);
+  });
+
+  it('guards appendChild adoption, avoids duplicating text in append(), and protects deep textContent subtrees', () => {
+    const buildTextMix = () => {
+      const root = div({});
+      const child = span$({ txt: 'World' });
+      root.append('Hello ', child.node);
+      return root;
+    };
+    const { html } = renderToString(buildTextMix, { hydrate: true });
+    const container = createContainer(html);
+    const serverSpan = container.querySelector('span');
+
+    const r1 = hydrate(container, buildTextMix);
+    expect(r1.hydrated).toBe(true);
+    expect(r1.mismatches).toEqual([]);
+    expect(container.querySelector('span')).toBe(serverSpan);
+    expect(container.textContent).toBe('Hello World');
+
+    // appendChild adoption (including implicit <tbody> inside <table>)
+    const buildTable = () => {
+      const tbl = document.createElement('table');
+      const row = document.createElement('tr');
+      const cell = document.createElement('td');
+      cell.textContent = 'Cell';
+      row.appendChild(cell);
+      tbl.appendChild(row);
+      return tbl;
+    };
+    const tableHtml = renderToString(buildTable, { hydrate: true }).html;
+    const tableContainer = createContainer(tableHtml);
+    const serverTable = tableContainer.querySelector('table') as HTMLTableElement;
+    const serverRow = tableContainer.querySelector('tr') as HTMLTableRowElement;
+    const r2 = hydrate(tableContainer, buildTable);
+    expect(r2.hydrated).toBe(true);
+    expect(r2.mismatches).toEqual([]);
+    expect(serverTable.tBodies[0]?.rows.length).toBe(1);
+    expect(serverTable.tBodies[0]?.rows[0]).toBe(serverRow);
+
+    // Unmarked wrapper (implicit <tbody>) around [data-ch] must not be wiped by textContent setter
+    const deepContainer = createContainer(tableHtml);
+    const deepRow = deepContainer.querySelector('tr');
+    const r3 = hydrate(deepContainer, () => {
+      const tbl = document.createElement('table');
+      tbl.textContent = 'Note';
+      const row = document.createElement('tr');
+      const cell = document.createElement('td');
+      cell.textContent = 'Cell';
+      row.appendChild(cell);
+      tbl.appendChild(row);
+      return tbl;
+    });
+    expect(r3.hydrated).toBe(true);
+    expect(deepContainer.querySelector('tr')).toBe(deepRow);
+  });
+
+  it('allows multiple writes to untouched inputs and preserves pre-hydration <select> choices', () => {
+    const { html } = renderToString(
+      () => {
+        const text = input({ type: 'text', value: 'initial' });
+        const sel = document.createElement('select');
+        const optA = document.createElement('option');
+        optA.value = 'a';
+        optA.textContent = 'A';
+        optA.selected = true;
+        optA.defaultSelected = true;
+        const optB = document.createElement('option');
+        optB.value = 'b';
+        optB.textContent = 'B';
+        sel.append(optA, optB);
+        return div({}, text, sel);
+      },
+      { hydrate: true },
+    );
+    const container = createContainer(html);
+    const textEl = container.querySelector('input[type="text"]') as HTMLInputElement;
+    const selEl = container.querySelector('select') as HTMLSelectElement;
+    const optB = selEl.options[1]!;
+
+    // Leave text input untouched; change <select> pre-hydration.
+    optB.selected = true;
+    expect(selEl.value).toBe('b');
+
+    const result = hydrate(container, () => {
+      const text = input({ type: 'text', value: 'first' });
+      text.value = 'second';
+      const sel = document.createElement('select');
+      const optA = document.createElement('option');
+      optA.value = 'a';
+      optA.textContent = 'A';
+      optA.selected = true;
+      const b = document.createElement('option');
+      b.value = 'b';
+      b.textContent = 'B';
+      sel.append(optA, b);
+      sel.value = 'a';
+      return div({}, text, sel);
+    });
+
+    expect(result.hydrated).toBe(true);
+    expect(textEl.value).toBe('second');
+    expect(selEl.value).toBe('b');
+    expect(Object.prototype.hasOwnProperty.call(selEl, 'value')).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(selEl.options[0]!, 'selected')).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(selEl.options[1]!, 'selected')).toBe(false);
+  });
+
+  it('detects duplicate data-ch marker keys, leaves no own document properties, keeps markers on error, and destroys app when onMismatch throws', () => {
+    const dupContainer = createContainer('<div data-ch="0"><span data-ch="1">A</span><span data-ch="1">B</span></div>');
+    const dupResult = hydrate(dupContainer, () => div$({}, span$({ txt: 'A' })), { mismatchStrategy: 'recover' });
+    expect(dupResult.hydrated).toBe(false);
+    expect(dupResult.mismatches.some((m) => m.id === '1')).toBe(true);
+
+    // No own-property shadowing left on document after hydrate()
+    expect(Object.prototype.hasOwnProperty.call(document, 'createElement')).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(document, 'createElementNS')).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(document, 'createComment')).toBe(false);
+
+    // Mid-render throw leaves data-ch and comment markers intact
+    const throwHtml = renderToString(() => div$({}, () => span$({ txt: 'X' })), { hydrate: true }).html;
+    const throwContainer = createContainer(throwHtml);
+    expect(() =>
+      hydrate(throwContainer, () => {
+        div$({});
+        throw new Error('render-failed');
+      }),
+    ).toThrow('render-failed');
+    expect(throwContainer.querySelectorAll('[data-ch]').length).toBeGreaterThan(0);
+
+    // Throwing onMismatch on structural mismatch must still destroy partial Control app
+    const mismatchHtml = renderToString(() => div$({}, span$({ txt: 'Server' })), { hydrate: true }).html;
+    const mismatchContainer = createContainer(mismatchHtml);
+    const sig = $(0);
+    const spy = vi.fn();
+    expect(() =>
+      hydrate(
+        mismatchContainer,
+        () => {
+          const root = div$({}, new BaseComponent({ tag: 'p', txt: 'Client' }));
+          root.subscribe(sig.subscribe(spy));
+          return root;
+        },
+        {
+          onMismatch: () => {
+            throw new Error('logger-boom');
+          },
+        },
+      ),
+    ).toThrow('logger-boom');
+
+    spy.mockClear();
+    sig.value = 1;
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('stops global event replay on empty/unmarked fallback containers and prevents checkbox double-flip and nested island re-queueing', () => {
+    const scriptTag = renderEventReplayScript(['click', 'pointerdown']);
+    new Function(scriptTag.replace(/^<script>/, '').replace(/<\/script>$/, ''))();
+
+    // Unmarked fallback stops global replay
+    const unmarked = createContainer('<p>Static</p>');
+    const fallbackRes = hydrate(unmarked, () => div({ txt: 'Fresh' }));
+    expect(fallbackRes.hydrated).toBe(false);
+    const replayHandle = (
+      window as unknown as { __CONTROL_EVENT_REPLAY__?: { queue: Event[]; paused: boolean; stop: () => void } }
+    ).__CONTROL_EVENT_REPLAY__;
+    expect(replayHandle?.paused).toBe(false);
+
+    // Start fresh replay script for nested island & checkbox checks
+    resetEventReplay();
+    new Function(scriptTag.replace(/^<script>/, '').replace(/<\/script>$/, ''))();
+
+    // Nested island click inside already-hydrated island must NOT climb to outer shell [data-ch]
+    const nested = createContainer(
+      '<div data-ch="0"><div data-control-island="w"><button class="inner">Hi</button></div></div>',
+    );
+    const innerBtn = nested.querySelector('.inner') as HTMLButtonElement;
+    innerBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    expect((window as unknown as { __CONTROL_EVENT_QUEUE__?: Event[] }).__CONTROL_EVENT_QUEUE__).toHaveLength(0);
+
+    // Disconnected target is pruned during replayQueuedEvents
+    const detached = document.createElement('button');
+    const r = (window as unknown as { __CONTROL_EVENT_REPLAY__?: { queue: Array<{ type: string; target: Node }> } })
+      .__CONTROL_EVENT_REPLAY__!;
+    r.queue.push({ type: 'click', target: detached });
+    r.queue.push({ type: 'pointerdown', target: innerBtn });
+    // Target inside nested island is left untouched by outer container replay
+    expect(replayQueuedEvents(nested)).toBe(0);
+    expect(r.queue).toHaveLength(1);
+
+    // Checkbox pre-hydration click replay preserves checked === true for listener and after replay
+    const cbHtml = renderToString(() => input({ type: 'checkbox', checked: false }), { hydrate: true }).html;
+    const cbContainer = createContainer(cbHtml);
+    const cb = cbContainer.querySelector('input') as HTMLInputElement;
+    cb.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    expect(cb.checked).toBe(true);
+
+    const seenChecked: boolean[] = [];
+    hydrate(cbContainer, () => {
+      const el = input({ type: 'checkbox', checked: false });
+      el.addEventListener('click', () => seenChecked.push(el.checked));
+      return el;
+    });
+    expect(seenChecked).toEqual([true]);
+    expect(cb.checked).toBe(true);
+  });
+
+  it('generates deterministic matching createId() values across scoped boundaries', () => {
+    const serverFlags: boolean[] = [];
+    const build = () => {
+      serverFlags.push(isServer());
+      const rootId = createId('root');
+      const scoped = hydrationBoundary('form', () => {
+        const fieldId = createId('field');
+        return div({}, label({ htmlFor: fieldId, txt: 'Email' }), input({ id: fieldId, type: 'email' }));
+      });
+      return div({ id: rootId }, scoped);
+    };
+
+    const { html } = renderToString(build, { hydrate: true });
+    const container = createContainer(html);
+    const serverInput = container.querySelector('input') as HTMLInputElement;
+    expect(serverInput.id).toBe('form:field-0');
+
+    const result = hydrate(container, build);
+    expect(serverFlags).toEqual([true, false]);
+    expect(result.hydrated).toBe(true);
+    expect(result.mismatches).toEqual([]);
+    expect(container.firstElementChild?.id).toBe('root-0');
+    expect(container.querySelector('input')?.id).toBe('form:field-0');
+    expect(container.querySelector('label')?.htmlFor).toBe('form:field-0');
+  });
+
+  it('rejects async hydrationBoundary callbacks and invalid scopes', () => {
+    const { html } = renderToString(() => div({ txt: 'ok' }), { hydrate: true });
+    const container = createContainer(html);
+
+    expect(() =>
+      hydrate(container, () => {
+        hydrationBoundary('async', () => Promise.resolve('nope'));
+        return div({});
+      }),
+    ).toThrow(TypeError);
+
+    expect(() =>
+      hydrate(container, () => {
+        hydrationBoundary('bad scope', () => div({}));
+        return div({});
+      }),
+    ).toThrow(RangeError);
+  });
+
+  it('falls back cleanly for empty and unmarked containers', () => {
+    const onFallback = vi.fn();
+    const empty = createContainer('');
+    const r1 = hydrate(empty, () => div({ txt: 'Fresh' }), { onFallback });
+    expect(r1.hydrated).toBe(false);
+    expect(r1.mismatches).toEqual([]);
+    expect(empty.textContent).toBe('Fresh');
+    expect(onFallback).toHaveBeenCalledWith('empty');
+
+    const unmarked = createContainer('<p>Static</p>');
+    const r2 = hydrate(unmarked, () => div({ txt: 'Mounted' }), { onFallback });
+    expect(r2.hydrated).toBe(false);
+    expect(unmarked.textContent).toBe('Mounted');
+    expect(onFallback).toHaveBeenCalledWith('no-markers');
+  });
+
+  it('recovers cleanly on structural mismatch without leaving zombie subscriptions', () => {
+    const { html } = renderToString(() => div$({}, span$({ txt: 'Server' })), { hydrate: true });
+    const container = createContainer(html);
+    const onMismatch = vi.fn();
+    const onFallback = vi.fn();
+    const signal = $('hello');
+    const seen: string[] = [];
+
+    const build = () => {
+      const el = div$({}, new BaseComponent({ tag: 'p', txt: 'Client' }));
+      el.subscribe(signal.subscribe((v) => seen.push(v)));
+      return el;
+    };
+
+    const result = hydrate(container, build, { onMismatch, onFallback });
+    expect(result.hydrated).toBe(false);
+    expect(onMismatch).toHaveBeenCalledTimes(1);
+    expect(onFallback).toHaveBeenCalledWith('mismatch');
+    expect(result.mismatches.some((m) => m.kind === 'tag')).toBe(true);
+    expect(container.querySelector('p')?.textContent).toBe('Client');
+
+    // Only the recovered instance should remain subscribed.
+    seen.length = 0;
+    signal.value = 'world';
+    expect(seen).toEqual(['world']);
+    result.app.destroy();
+  });
+
+  it('destroys partial app and throws branded HydrationMismatchError when mismatchStrategy is throw', () => {
+    const { html } = renderToString(() => div$({}, span$({ txt: 'A' }), span$({ txt: 'B' })), { hydrate: true });
+    const container = createContainer(html);
+    const signal = $(0);
+    const spy = vi.fn();
+
+    let thrown: unknown;
+    try {
+      hydrate(
+        container,
+        () => {
+          const el = div$({}, span$({ txt: 'A' }));
+          el.subscribe(signal.subscribe(spy));
+          return el;
+        },
+        { mismatchStrategy: 'throw' },
+      );
+    } catch (error) {
+      thrown = error;
+    }
+
+    expect(thrown).toBeInstanceOf(HydrationMismatchError);
+    expect((thrown as HydrationMismatchError).mismatches.some((m) => m.kind === 'unadopted-node')).toBe(true);
+
+    spy.mockClear();
+    signal.value = 1;
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('records unexpected-child and namespace mismatches and always restores document factories', () => {
+    const origCreateElement = document.createElement;
+    const origCreateElementNS = document.createElementNS;
+    const origCreateComment = document.createComment;
+
+    const { html } = renderToString(() => div({}), { hydrate: true });
+    const container = createContainer(html);
+
+    const r1 = hydrate(container, () => {
+      const root = div({});
+      root.append(document.createElement('em'));
+      return root;
+    });
+    expect(r1.hydrated).toBe(false);
+    expect(r1.mismatches.some((m) => m.kind === 'unexpected-child')).toBe(true);
+
+    const { html: svgHtml } = renderToString(() => document.createElementNS(SVG_NS, 'svg') as unknown as HTMLElement, {
+      hydrate: true,
+    });
+    const svgContainer = createContainer(svgHtml);
+    const r2 = hydrate(svgContainer, () => div({}), { mismatchStrategy: 'recover' });
+    expect(r2.hydrated).toBe(false);
+    expect(r2.mismatches.some((m) => m.kind === 'namespace')).toBe(true);
+
+    // Even when render() throws, document methods are restored.
+    const errContainer = createContainer(html);
+    expect(() =>
+      hydrate(errContainer, () => {
+        throw new Error('boom');
+      }),
+    ).toThrow('boom');
+
+    expect(document.createElement).toBe(origCreateElement);
+    expect(document.createElementNS).toBe(origCreateElementNS);
+    expect(document.createComment).toBe(origCreateComment);
+  });
+
+  it('skips nested [data-control-island] elements during outer shell hydration', () => {
+    const shellHtml = `<div data-ch="0" class="shell"><header data-ch="1">Top</header><div data-control-island="counter" data-hydrate="interaction"><button data-ch="i:counter:0">0</button></div></div>`;
+    const container = createContainer(shellHtml);
+    const islandBtn = container.querySelector('button') as HTMLButtonElement;
+
+    const result = hydrate(container, () => {
+      const root = div({ className: 'shell' });
+      const header = document.createElement('header');
+      header.textContent = 'Top';
+      root.append(header);
+      return root;
+    });
+
+    expect(result.hydrated).toBe(true);
+    expect(result.mismatches).toEqual([]);
+    expect(islandBtn.getAttribute('data-ch')).toBe('i:counter:0');
+  });
+
+  it('replays queued pre-hydration click and submit events and stops global capture', () => {
+    const scriptTag = renderEventReplayScript(['click', 'submit']);
+    const scriptCode = scriptTag.replace(/^<script>/, '').replace(/<\/script>$/, '');
+    new Function(scriptCode)();
+
+    const { html } = renderToString(
+      () => {
+        const form = document.createElement('form');
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = 'Go';
+        form.append(btn);
+        return form;
+      },
+      { hydrate: true },
+    );
+    const container = createContainer(html);
+    const serverBtn = container.querySelector('button') as HTMLButtonElement;
+    const serverForm = container.querySelector('form') as HTMLFormElement;
+
+    serverBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    serverForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+
+    const events: string[] = [];
+    const result = hydrate(container, () => {
+      const form = document.createElement('form');
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        events.push('submit');
+      });
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = 'Go';
+      btn.addEventListener('click', () => events.push('click'));
+      form.append(btn);
+      return form;
+    });
+
+    expect(result.hydrated).toBe(true);
+    expect(events).toEqual(['click', 'submit']);
+
+    // Queue must be empty and global listener stopped.
+    expect(replayQueuedEvents(container)).toBe(0);
+    serverBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    expect(events).toEqual(['click', 'submit', 'click']);
+    expect((window as unknown as { __CONTROL_EVENT_QUEUE__?: Event[] }).__CONTROL_EVENT_QUEUE__).toHaveLength(0);
+  });
+});
+
+describe('readSsrData (@control.ts/ssr/client)', () => {
+  it('reads, validates, and optionally removes serialized SSR payload', () => {
+    const tag = serializeSsrData({ v: 1, path: '/movies', data: { count: 3 } });
+    document.body.insertAdjacentHTML('beforeend', tag);
+
+    const payload = readSsrData<{ count: number }>();
+    expect(payload).toEqual({ v: 1, path: '/movies', data: { count: 3 } });
+    expect(document.getElementById('__CONTROL_SSR_DATA__')).not.toBeNull();
+
+    const removed = readSsrData<{ count: number }>({ remove: true });
+    expect(removed?.data?.count).toBe(3);
+    expect(document.getElementById('__CONTROL_SSR_DATA__')).toBeNull();
+  });
+
+  it('preserves serializer receiver (this) and supports custom id', () => {
+    const customSerializer = {
+      tag: 'custom-v1',
+      stringify(value: unknown) {
+        return JSON.stringify(value);
+      },
+      parse(this: { tag: string }, raw: string) {
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        return { ...parsed, parsedBy: this.tag };
+      },
+    };
+    document.body.insertAdjacentHTML(
+      'beforeend',
+      serializeSsrData({ v: 1, path: '/x' }, { id: 'MY_DATA', serializer: customSerializer }),
+    );
+
+    const payload = readSsrData({ id: 'MY_DATA', serializer: customSerializer }) as Record<string, unknown> | null;
+    expect(payload).toEqual({ v: 1, path: '/x', parsedBy: 'custom-v1' });
+  });
+
+  it('returns null for missing, malformed, or invalid-schema payloads and accepts omitted v', () => {
+    expect(readSsrData()).toBeNull();
+
+    document.body.innerHTML = `<script id="__CONTROL_SSR_DATA__" type="application/json">{"path":"/movies","data":{"ok":true}}</script>`;
+    expect(readSsrData()).toEqual({ path: '/movies', data: { ok: true } });
+
+    document.body.innerHTML = `<script id="__CONTROL_SSR_DATA__" type="application/json">[]</script>`;
+    expect(readSsrData()).toBeNull();
+
+    document.body.innerHTML = `<script id="__CONTROL_SSR_DATA__" type="application/json">{bad json</script>`;
+    expect(readSsrData()).toBeNull();
+
+    document.body.innerHTML = `<script id="__CONTROL_SSR_DATA__" type="application/json">{"v":2,"path":"/"}</script>`;
+    expect(readSsrData()).toBeNull();
+
+    document.body.innerHTML = `<script id="__CONTROL_SSR_DATA__" type="application/json">{"v":1,"path":123}</script>`;
+    expect(readSsrData()).toBeNull();
+  });
+});

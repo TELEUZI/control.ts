@@ -93,7 +93,7 @@ export function renderEventReplayScript(events: readonly string[], options: { no
   if (events.length === 0) return '';
   const serializedEvents = escapeScriptJson(JSON.stringify(events));
   const nonceAttr = options.nonce ? ` nonce="${escapeAttr(options.nonce)}"` : '';
-  return `<script${nonceAttr}>(function(){var q=window.__CONTROL_EVENT_QUEUE__=[];function h(e){if(!e.target||!e.target.closest)return;if(!e.target.closest("[data-ch]"))return;q.push(e);if(e.type==="submit")e.preventDefault();}var ev=${serializedEvents};for(var i=0;i<ev.length;i++)document.addEventListener(ev[i],h,true);window.__CONTROL_EVENT_REPLAY__={queue:q,stop:function(){for(var j=0;j<ev.length;j++)document.removeEventListener(ev[j],h,true);}};})();</script>`;
+  return `<script${nonceAttr}>(function(){var q=window.__CONTROL_EVENT_QUEUE__=[],ev=${serializedEvents},r=window.__CONTROL_EVENT_REPLAY__={queue:q,paused:false,stop:function(){for(var j=0;j<ev.length;j++)document.removeEventListener(ev[j],h,true);}};function h(e){if(r.paused||!e.target||!e.target.closest)return;var el=e.target.closest("[data-ch]");if(!el)return;var isl=e.target.closest("[data-control-island]");if(isl&&!isl.contains(el))return;q.push(e);if(e.type==="submit")e.preventDefault();}for(var i=0;i<ev.length;i++)document.addEventListener(ev[i],h,true);})();</script>`;
 }
 
 function defaultTemplate(lang: string): string {
