@@ -1,7 +1,7 @@
 {
   "name": "@control.ts/router",
   "description": "Lightweight isomorphic client router and optional signals adapter for control.ts.",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "author": "Yauheni Tsurankou <ikk.pott@gmail.com> (https://github.com/TELEUZI)",
   "repository": {
     "directory": "packages/router",
