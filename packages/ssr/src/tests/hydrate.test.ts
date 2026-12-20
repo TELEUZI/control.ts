@@ -454,8 +454,13 @@ describe('hydrate (@control.ts/ssr/client)', () => {
   });
 
   it('stops global event replay on empty/unmarked fallback containers and prevents checkbox double-flip and nested island re-queueing', () => {
+    const runScriptTag = (html: string): void => {
+      const tpl = document.createElement('template');
+      tpl.innerHTML = html;
+      new Function(tpl.content.querySelector('script')?.textContent ?? '')();
+    };
     const scriptTag = renderEventReplayScript(['click', 'pointerdown']);
-    new Function(scriptTag.replace(/^<script>/, '').replace(/<\/script>$/, ''))();
+    runScriptTag(scriptTag);
 
     // Unmarked fallback stops global replay
     const unmarked = createContainer('<p>Static</p>');
@@ -468,7 +473,7 @@ describe('hydrate (@control.ts/ssr/client)', () => {
 
     // Start fresh replay script for nested island & checkbox checks
     resetEventReplay();
-    new Function(scriptTag.replace(/^<script>/, '').replace(/<\/script>$/, ''))();
+    runScriptTag(scriptTag);
 
     // Nested island click inside already-hydrated island must NOT climb to outer shell [data-ch]
     const nested = createContainer(
@@ -680,8 +685,9 @@ describe('hydrate (@control.ts/ssr/client)', () => {
 
   it('replays queued pre-hydration click and submit events and stops global capture', () => {
     const scriptTag = renderEventReplayScript(['click', 'submit']);
-    const scriptCode = scriptTag.replace(/^<script>/, '').replace(/<\/script>$/, '');
-    new Function(scriptCode)();
+    const tpl = document.createElement('template');
+    tpl.innerHTML = scriptTag;
+    new Function(tpl.content.querySelector('script')?.textContent ?? '')();
 
     const { html } = renderToString(
       () => {

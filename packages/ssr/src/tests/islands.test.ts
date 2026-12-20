@@ -173,7 +173,9 @@ describe('hydrateIslands (@control.ts/ssr/client)', () => {
 
   it('supports interaction trigger and preserves queued events for other islands', () => {
     const scriptTag = renderEventReplayScript(['click']);
-    new Function(scriptTag.replace(/^<script>/, '').replace(/<\/script>$/, ''))();
+    const tpl = document.createElement('template');
+    tpl.innerHTML = scriptTag;
+    new Function(tpl.content.querySelector('script')?.textContent ?? '')();
 
     const a = renderIsland('a', () => makeCounter({ initial: 0 }), {
       hydrate: 'interaction',
@@ -327,7 +329,9 @@ describe('hydrateIslands (@control.ts/ssr/client)', () => {
 
   it('does not double-fire the in-flight interaction event when hydrating a sync interaction island', () => {
     const scriptTag = renderEventReplayScript(['pointerdown', 'click']);
-    new Function(scriptTag.replace(/^<script>/, '').replace(/<\/script>$/, ''))();
+    const tpl = document.createElement('template');
+    tpl.innerHTML = scriptTag;
+    new Function(tpl.content.querySelector('script')?.textContent ?? '')();
 
     const hits: string[] = [];
     const makeInteractive = () =>
