@@ -1,13 +1,5 @@
-import type { HydrationMismatch } from '../../shared/types';
-import { createFormGuards } from './forms';
-import {
-  type BoundaryFrame,
-  type DefineTemp,
-  type DirtySelectState,
-  HTML_NS,
-  type ParentState,
-  type PendingText,
-} from './session';
+import { createFormGuard } from './forms';
+import { HTML_NS, type HydrationSession, type ParentState, pushMismatch } from './session';
 import type { TextReconciler } from './text';
 
 function hasMarkerOrAdoptedChild(el: Element, adopted: Set<Node>): boolean {
@@ -35,30 +27,31 @@ function advanceCursorPast(state: ParentState, el: Element, node: Node): void {
 }
 
 export function createElementAdopter(
-  doc: Document,
-  markers: Map<string, Node>,
-  adopted: Set<Node>,
-  dirtySelects: Map<HTMLSelectElement, DirtySelectState>,
-  parentStates: WeakMap<Element, ParentState>,
-  textOffsets: WeakMap<Text, number>,
-  pendingTexts: Map<Text, PendingText>,
-  touchedParents: Set<Element>,
-  mismatches: HydrationMismatch[],
-  defineTemp: DefineTemp,
-  activeFrame: () => BoundaryFrame,
-  nextMarkerKey: () => string,
+  session: HydrationSession,
   textReconciler: TextReconciler,
-  origAppendChild: typeof Node.prototype.appendChild,
-  origInsertBefore: typeof Node.prototype.insertBefore,
-  origCreateTextNode: typeof Document.prototype.createTextNode,
 ): (tag: string, ns: string | null) => Element | undefined {
+  const {
+    doc,
+    markers,
+    adopted,
+    attached,
+    dirtySelects,
+    parentStates,
+    textOffsets,
+    pendingTexts,
+    mismatches,
+    defineTemp,
+    frame,
+    nextKey,
+    place,
+  } = session;
   const textDesc = Object.getOwnPropertyDescriptor(Node.prototype, 'textContent');
-  const { guardFormProp, guardOptionElement, guardSelectElement } = createFormGuards(defineTemp, dirtySelects);
-  const { reconcileStringText, reconcileTextNode } = textReconciler;
+  const guardElement = createFormGuard(defineTemp, dirtySelects);
+  const [reconcileStringText, reconcileTextNode] = textReconciler;
 
   const adoptElement = (el: Element, key: string): void => {
     adopted.add(el);
-    const boundary = activeFrame().scope || undefined;
+    const boundary = frame().scope || undefined;
     const state: ParentState = {
       id: key,
       boundary,
@@ -68,11 +61,11 @@ export function createElementAdopter(
     };
     parentStates.set(el, state);
 
-    const pushUnexpected = (node: Node): void => {
-      mismatches.push({ kind: 'unexpected-child', id: key, actual: node.nodeName, boundary, node });
-    };
+    const pushUnexpected = (node: Node): void =>
+      pushMismatch(mismatches, 'unexpected-child', key, node.nodeName, boundary, undefined, node);
 
     const recordOrderAndAdvance = (child: Node, refChild: Node | null): void => {
+      attached.add(child);
       const { order } = state;
       if (refChild === child || (refChild === null && state.orderTail === child)) {
         advanceCursorPast(state, el, child);
@@ -134,27 +127,22 @@ export function createElementAdopter(
         return newChild;
       }
       if (newChild.nodeType === 1 || newChild.nodeType === 8) pushUnexpected(newChild);
-      const inserted = (
-        ref === null ? origAppendChild.call(el, newChild) : origInsertBefore.call(el, newChild, ref)
-      ) as N;
+      const inserted = place(el, newChild, ref) as N;
       advanceCursorPast(state, el, inserted);
       return inserted;
     };
 
     defineTemp(el, 'append', {
-      writable: true,
       value(...nodes: Array<Node | string>): void {
         for (const item of nodes) {
           if (typeof item === 'string') {
             if (!reconcileStringText(el, state, item)) {
-              const created = origCreateTextNode.call(doc, item);
-              const next = state.nextChild;
-              if (next !== null && next.parentNode === el) origInsertBefore.call(el, created, next);
-              else origAppendChild.call(el, created);
+              const created = doc.createTextNode(item);
+              place(el, created, state.nextChild);
               textOffsets.set(created, item.length);
               adopted.add(created);
               state.nextChild = created.nextSibling;
-              mismatches.push({ kind: 'text', id: key, expected: item, actual: '', boundary, node: created });
+              pushMismatch(mismatches, 'text', key, '', boundary, item, created);
             }
           } else {
             insertWithRef(item, null);
@@ -164,26 +152,26 @@ export function createElementAdopter(
     });
 
     defineTemp(el, 'appendChild', {
-      writable: true,
       value: <N extends Node>(newChild: N): N => insertWithRef(newChild, null),
     });
 
     defineTemp(el, 'insertBefore', {
-      writable: true,
       value: <N extends Node>(newChild: N, refChild: Node | null): N => insertWithRef(newChild, refChild ?? null),
     });
 
     if (textDesc?.get && textDesc?.set) {
       const getText = textDesc.get;
       const setText = textDesc.set;
-      const recordText = (expected: string, actual: string): void => {
-        mismatches.push({ kind: 'text', id: key, expected, actual, boundary, node: el });
-      };
+      const recordText = (expected: string, actual: string): void =>
+        pushMismatch(mismatches, 'text', key, actual, boundary, expected, el);
       defineTemp(el, 'textContent', {
         get: () => getText.call(el) as string | null,
         set(val: string | null) {
           const next = val == null ? '' : String(val);
-          touchedParents.add(el);
+          const adoptText = (t: Text): void => {
+            textOffsets.set(t, next.length);
+            adopted.add(t);
+          };
           if (hasMarkerOrAdoptedChild(el, adopted)) {
             const first = el.firstChild;
             if (first?.nodeType === 3) {
@@ -192,16 +180,14 @@ export function createElementAdopter(
                 recordText(next, t.data);
                 t.data = next;
               }
-              textOffsets.set(t, next.length);
-              adopted.add(t);
+              adoptText(t);
               pendingTexts.delete(t);
               state.nextChild = t.nextSibling;
             } else if (next !== '') {
               recordText(next, '');
-              const created = origCreateTextNode.call(doc, next);
-              textOffsets.set(created, next.length);
-              adopted.add(created);
-              origInsertBefore.call(el, created, first);
+              const created = doc.createTextNode(next);
+              adoptText(created);
+              place(el, created, first);
               state.nextChild = created.nextSibling;
             }
             return;
@@ -209,44 +195,25 @@ export function createElementAdopter(
           const actual = (getText.call(el) as string | null) ?? '';
           if (actual !== next) recordText(next, actual);
           setText.call(el, next);
-          const child = el.firstChild;
-          if (child?.nodeType === 3) {
-            textOffsets.set(child as Text, next.length);
-            adopted.add(child);
-          }
+          if (el.firstChild?.nodeType === 3) adoptText(el.firstChild as Text);
           state.nextChild = null;
         },
       });
     }
 
-    if (el.namespaceURI === HTML_NS) {
-      const tag = el.localName;
-      if (tag === 'input' || tag === 'textarea') guardFormProp(el, 'value', 'defaultValue');
-      if (tag === 'input') guardFormProp(el, 'checked', 'defaultChecked');
-      if (tag === 'option') {
-        const parentSelect = el.closest('select');
-        if (parentSelect && dirtySelects.has(parentSelect)) guardOptionElement(el as HTMLOptionElement);
-      }
-      if (tag === 'select') guardSelectElement(el);
-    }
+    guardElement(el);
   };
 
   return (tag: string, ns: string | null): Element | undefined => {
-    const key = nextMarkerKey();
+    const key = nextKey();
     const existing = markers.get(key);
     if (!existing || existing.nodeType !== 1 || adopted.has(existing)) return undefined;
     const el = existing as Element;
-    const boundary = activeFrame().scope || undefined;
+    const boundary = frame().scope || undefined;
     if (el.namespaceURI !== ns) {
-      mismatches.push({
-        kind: 'namespace',
-        id: key,
-        expected: ns ?? '',
-        actual: el.namespaceURI ?? '',
-        boundary,
-      });
+      pushMismatch(mismatches, 'namespace', key, el.namespaceURI ?? '', boundary, ns ?? '');
     } else if (ns === HTML_NS ? el.localName !== tag.toLowerCase() : el.localName !== tag) {
-      mismatches.push({ kind: 'tag', id: key, expected: tag, actual: el.localName, boundary });
+      pushMismatch(mismatches, 'tag', key, el.localName, boundary, tag);
     } else {
       adoptElement(el, key);
       return el;

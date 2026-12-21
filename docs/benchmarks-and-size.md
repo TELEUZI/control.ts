@@ -20,17 +20,19 @@ This document records reproducible bundle-size budgets and microbenchmark measur
 
 Measured via `pnpm run check:size` (`scripts/check-bundle-size.mjs`, Vite production build, `target: 'es2020'`, minified + Node `gzipSync`):
 
-| Scenario                                            | Minified (B) | Gzipped (B) | Budget (B) | Status |
-| --------------------------------------------------- | -----------: | ----------: | ---------: | ------ |
-| `div` (`@control.ts/min`)                           |        1,088 |         538 |        700 | PASS   |
-| `div` (`@control.ts/min/element-tags`)              |        1,088 |         538 |        700 | PASS   |
-| `menu + mount` (`@control.ts/min`)                  |        2,006 |         951 |      1,700 | PASS   |
-| `div$` (`@control.ts/min`)                          |        6,100 |       2,218 |      2,400 | PASS   |
-| `button$ + Signal` (`@control.ts/signals`)          |       12,644 |       4,335 |      5,000 | PASS   |
-| `matchRoute` (`@control.ts/router/matcher`)         |          645 |         397 |        600 | PASS   |
-| `createRouter + defineRoute` (`@control.ts/router`) |        4,490 |       1,946 |      2,100 | PASS   |
-| `hydrate` (`@control.ts/ssr/client`)                |       11,866 |       4,585 |      4,600 | PASS   |
-| `hydrateIslands` (`@control.ts/ssr/client`)         |       14,627 |       5,554 |      5,600 | PASS   |
+| Scenario                                             | Minified (B) | Gzipped (B) | Budget (B) | Status |
+| ---------------------------------------------------- | -----------: | ----------: | ---------: | ------ |
+| `div` (`@control.ts/min`)                            |        1,088 |         538 |        700 | PASS   |
+| `div` (`@control.ts/min/element-tags`)               |        1,088 |         538 |        700 | PASS   |
+| `menu + mount` (`@control.ts/min`)                   |        2,006 |         951 |      1,700 | PASS   |
+| `div$` (`@control.ts/min`)                           |        6,100 |       2,218 |      2,400 | PASS   |
+| `button$ + Signal` (`@control.ts/signals`)           |       12,644 |       4,335 |      5,000 | PASS   |
+| `matchRoute` (`@control.ts/router/matcher`)          |          645 |         397 |        600 | PASS   |
+| `createRouter + defineRoute` (`@control.ts/router`)  |        4,490 |       1,946 |      2,100 | PASS   |
+| `hydrate` (`@control.ts/ssr/client`)                 |       11,680 |       4,578 |      4,600 | PASS   |
+| `hydrateIslands` (`@control.ts/ssr/client`)          |       14,441 |       5,563 |      5,600 | PASS   |
+| `hydrate + replay` (`@control.ts/ssr/client`)        |       15,867 |       5,990 |      6,200 | PASS   |
+| `hydrateIslands + replay` (`@control.ts/ssr/client`) |       18,628 |       6,904 |      7,200 | PASS   |
 
 - **Tree-shaking check**: `div (@control.ts/min)` vs `div (@control.ts/min/element-tags)` delta is `+0 B` (limit `+32 B`).
 

@@ -1,59 +1,59 @@
-import { type DefineTemp, type DirtySelectState, findPropertyDescriptor } from './session';
+import { type DefineTemp, type DirtySelectState, HTML_NS } from './session';
 
-export interface FormGuards {
-  guardFormProp(el: Element, prop: 'value' | 'checked', defaultProp: 'defaultValue' | 'defaultChecked'): void;
-  guardOptionElement(opt: HTMLOptionElement): void;
-  guardSelectElement(el: Element): void;
+function findPropDesc(target: object, prop: string): PropertyDescriptor | undefined {
+  let proto = Object.getPrototypeOf(target) as object | null;
+  while (proto) {
+    const desc = Object.getOwnPropertyDescriptor(proto, prop);
+    if (desc) return desc;
+    proto = Object.getPrototypeOf(proto) as object | null;
+  }
+  return undefined;
 }
 
-export function createFormGuards(
+export function createFormGuard(
   defineTemp: DefineTemp,
   dirtySelects: Map<HTMLSelectElement, DirtySelectState>,
-): FormGuards {
+): (el: Element) => void {
   const guardedOptions = new WeakSet<Element>();
 
-  const freezeProp = (el: object, prop: string): void => {
-    const get = findPropertyDescriptor(el, prop)?.get;
-    if (get) defineTemp(el, prop, { get: () => get.call(el), set() {} });
-  };
-
-  const guardFormProp = (
-    el: Element,
-    prop: 'value' | 'checked',
-    defaultProp: 'defaultValue' | 'defaultChecked',
-  ): void => {
-    const desc = findPropertyDescriptor(el, prop);
-    const getDef = findPropertyDescriptor(el, defaultProp)?.get;
-    if (desc?.get && desc.set && getDef && desc.get.call(el) !== getDef.call(el)) {
-      const get = desc.get;
-      defineTemp(el, prop, { get: () => get.call(el), set() {} });
+  const freeze = (el: object, prop: string, defaultProp?: string): void => {
+    const desc = findPropDesc(el, prop);
+    if (!desc?.get || !desc.set) return;
+    if (defaultProp) {
+      const getDef = findPropDesc(el, defaultProp)?.get;
+      if (!getDef || desc.get.call(el) === getDef.call(el)) return;
     }
+    const get = desc.get;
+    defineTemp(el, prop, { get: () => get.call(el), set() {} });
   };
 
-  const guardOptionElement = (opt: HTMLOptionElement): void => {
+  const guardOpt = (opt: HTMLOptionElement): void => {
     if (guardedOptions.has(opt)) return;
     guardedOptions.add(opt);
-    freezeProp(opt, 'selected');
+    freeze(opt, 'selected');
   };
 
-  const guardSelectElement = (el: Element): void => {
-    const select = el as HTMLSelectElement;
-    if (!dirtySelects.has(select)) return;
-    freezeProp(select, 'value');
-    freezeProp(select, 'selectedIndex');
-    const opts = select.options;
-    for (let i = 0; i < opts.length; i++) guardOptionElement(opts[i]!);
+  return (el: Element): void => {
+    if (el.namespaceURI !== HTML_NS) return;
+    const tag = el.localName;
+    if (tag === 'input' || tag === 'textarea') freeze(el, 'value', 'defaultValue');
+    if (tag === 'input') freeze(el, 'checked', 'defaultChecked');
+    if (tag === 'option') {
+      const sel = el.closest('select');
+      if (sel && dirtySelects.has(sel)) guardOpt(el as HTMLOptionElement);
+    }
+    if (tag === 'select' && dirtySelects.has(el as HTMLSelectElement)) {
+      freeze(el, 'value');
+      freeze(el, 'selectedIndex');
+      for (const opt of (el as HTMLSelectElement).options) guardOpt(opt);
+    }
   };
-
-  return { guardFormProp, guardOptionElement, guardSelectElement };
 }
 
 export function restoreDirtySelects(dirtySelects: Map<HTMLSelectElement, DirtySelectState>, adopted: Set<Node>): void {
   for (const [select, state] of dirtySelects) {
     if (!adopted.has(select)) continue;
-    const opts = select.options;
-    for (let i = 0; i < opts.length; i++) {
-      const opt = opts[i]!;
+    for (const opt of select.options) {
       const should = state.selectedOptions.has(opt);
       if (opt.selected !== should) opt.selected = should;
     }

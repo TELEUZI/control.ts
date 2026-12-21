@@ -200,7 +200,7 @@ function skipIgnoredBlock(input: string, lt: number, target: string): number {
     const commentEnd = input.indexOf('-->', lt + 4);
     return commentEnd === -1 ? len : commentEnd + 3;
   }
-  for (const rawTag of ['script', 'style'] as const) {
+  for (const rawTag of ['script', 'style', 'textarea', 'title'] as const) {
     if (target !== rawTag && matchesTagNameAt(input, lt + 1, rawTag)) {
       const afterName = lt + 1 + rawTag.length;
       if (afterName < len && isTagDelimiter(input[afterName])) {

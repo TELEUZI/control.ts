@@ -1,4 +1,4 @@
-import type { Control } from '@control.ts/control';
+import { type Control, isControl } from '@control.ts/control';
 
 import { escapeAttr, isValidTagName } from '../shared/escape';
 import type { RenderContext, RenderIslandOptions, RenderToStringOptions, RenderToStringResult } from '../shared/types';
@@ -6,13 +6,6 @@ import { getActiveSsrDocument, runWithSsrDocument, runWithSsrDocumentAsync } fro
 import { HTML_VOID_TAGS, isValidBoundaryScope, SsrDocument, type SsrElement } from './ssr-dom';
 
 type Renderable = Control | HTMLElement | SVGElement | SsrElement;
-
-interface ControlLike {
-  readonly node: HTMLElement;
-  destroy(): void;
-}
-
-const CONTROL_BRAND = /* @__PURE__ */ Symbol.for('control.ts/Control');
 
 /**
  * Create a per-request render context for disambiguating repeated standalone
@@ -41,24 +34,15 @@ const ISLAND_RAW_TEXT_TAGS = new Set([
   'plaintext',
 ]);
 
-function isControlLike(value: unknown): value is ControlLike {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    (value as Record<symbol, unknown>)[CONTROL_BRAND] === true &&
-    typeof (value as { destroy?: unknown }).destroy === 'function'
-  );
-}
-
 function serializeRenderable(result: Renderable): string {
-  if (isControlLike(result)) {
+  if (isControl(result)) {
     return result.node.outerHTML;
   }
   return result.outerHTML;
 }
 
 function destroyIfControl(result: Renderable | undefined, shouldDestroy: boolean, hasError: boolean): void {
-  if (!shouldDestroy || !isControlLike(result)) return;
+  if (!shouldDestroy || !isControl(result) || typeof result.destroy !== 'function') return;
   if (hasError) {
     try {
       result.destroy();

@@ -477,4 +477,32 @@ describe('Document rendering, XSS hardening, and universal helpers', () => {
     });
     expect(doc).toBe("<div title=it's></div><main>OK</main>");
   });
+
+  it('ignores placeholders and closing tags inside <textarea> and <title>', () => {
+    const template = [
+      '<html>',
+      '<head>',
+      '<title><!--ssr-outlet--> </head></title>',
+      '</head>',
+      '<body>',
+      '<textarea><!--ssr-outlet--> </body></textarea>',
+      '<div id="app"><!--ssr-outlet--></div>',
+      '</body>',
+      '</html>',
+    ].join('\n');
+
+    const doc = renderDocument({
+      template,
+      html: '<main>REAL</main>',
+      head: { meta: [{ name: 'test', content: '1' }] },
+      data: { ok: true },
+      scripts: ['/entry.js'],
+    });
+
+    expect(doc).toContain('<title><!--ssr-outlet--> </head></title>');
+    expect(doc).toContain('<textarea><!--ssr-outlet--> </body></textarea>');
+    expect(doc).toContain('<meta name="test" content="1">\n</head>');
+    expect(doc).toContain('<div id="app"><main>REAL</main></div>');
+    expect(doc.endsWith('<script type="module" src="/entry.js"></script>\n</body>\n</html>')).toBe(true);
+  });
 });

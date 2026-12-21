@@ -92,16 +92,18 @@ In this example:
 
 All element and component factories are tree-shakable, so you only pay for the layer you import. Measured consumer bundles (Vite production build, ES2020, minified + gzipped):
 
-| Scenario                                                                              | Minified | Gzipped |
-| ------------------------------------------------------------------------------------- | -------: | ------: |
-| Plain `div()` (`@control.ts/min` or `@control.ts/min/element-tags`)                   |  1,088 B |   538 B |
-| Menu with `mount()` (`@control.ts/min`)                                               |  2,006 B |   951 B |
-| Managed `div$()` (`BaseComponent`, `@control.ts/min`)                                 |  6,100 B | 2,218 B |
-| Reactive `button$()` + `Signal` (`@control.ts/signals`, incl. `@preact/signals-core`) | 12,644 B | 4,335 B |
-| Route matcher `matchRoute()` (`@control.ts/router/matcher`)                           |    645 B |   397 B |
-| Core `createRouter()` + `defineRoute()` (`@control.ts/router`)                        |  4,490 B | 1,946 B |
-| Client hydration `hydrate()` (`@control.ts/ssr/client`)                               | 11,866 B | 4,585 B |
-| Island orchestrator `hydrateIslands()` (`@control.ts/ssr/client`)                     | 14,627 B | 5,554 B |
+| Scenario                                                                                   | Minified | Gzipped |
+| ------------------------------------------------------------------------------------------ | -------: | ------: |
+| Plain `div()` (`@control.ts/min` or `@control.ts/min/element-tags`)                        |  1,088 B |   538 B |
+| Menu with `mount()` (`@control.ts/min`)                                                    |  2,006 B |   951 B |
+| Managed `div$()` (`BaseComponent`, `@control.ts/min`)                                      |  6,100 B | 2,218 B |
+| Reactive `button$()` + `Signal` (`@control.ts/signals`, incl. `@preact/signals-core`)      | 12,644 B | 4,335 B |
+| Route matcher `matchRoute()` (`@control.ts/router/matcher`)                                |    645 B |   397 B |
+| Core `createRouter()` + `defineRoute()` (`@control.ts/router`)                             |  4,490 B | 1,946 B |
+| Client hydration `hydrate()` (`@control.ts/ssr/client`)                                    | 11,680 B | 4,578 B |
+| Island orchestrator `hydrateIslands()` (`@control.ts/ssr/client`)                          | 14,441 B | 5,563 B |
+| Client hydration `hydrate()` + `replayQueuedEvents()` (`@control.ts/ssr/client`)           | 15,867 B | 5,990 B |
+| Island orchestrator `hydrateIslands()` + `replayQueuedEvents()` (`@control.ts/ssr/client`) | 18,628 B | 6,904 B |
 
 Reproduce these measurements and verify bundle budgets locally with:
 

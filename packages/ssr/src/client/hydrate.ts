@@ -1,5 +1,4 @@
 import type { Control } from '@control.ts/control';
-import { mount } from '@control.ts/control/mount';
 
 import {
   type ActiveSsrContext,
@@ -11,8 +10,13 @@ import {
 import type { HydrationMismatch } from '../shared/types';
 import { createElementAdopter } from './hydration/adoption';
 import { scanMarkers } from './hydration/markers';
-import { collectUnadoptedMismatches, finalizeHydration, HydrationMismatchError } from './hydration/mismatch';
-import { createBoundaryTracker, HTML_NS, type ParentState, type PendingText } from './hydration/session';
+import {
+  collectUnadoptedMismatches,
+  finalizeHydration,
+  HydrationMismatchError,
+  mountAndReplay,
+} from './hydration/mismatch';
+import { type BoundaryFrame, HTML_NS, type HydrationSession } from './hydration/session';
 import { createTextReconciler } from './hydration/text';
 import type { ReplayQueuedEventsOptions } from './replay';
 
@@ -52,78 +56,70 @@ export function hydrate<T extends Control | HTMLElement>(
   options: HydrateOptions = {},
 ): HydrateResult<T> {
   const doc = options.document ?? document;
-  const { markers, duplicateMismatches, dirtySelects } = scanMarkers(doc, container);
+  const [markers, duplicateMismatches, dirtySelects, serverTexts] = scanMarkers(doc, container);
 
   const replayOptions: ReplayQueuedEventsOptions = { stopGlobal: options.stopEventReplay ?? true };
   if (markers.size === 0) {
     options.onFallback?.(container.childNodes.length === 0 ? 'empty' : 'no-markers');
-    const app = render();
-    mount(container, app);
-    if (replayOptions.stopGlobal) options.replayEvents?.(container, replayOptions);
+    const app = mountAndReplay(container, render(), options, replayOptions, undefined, !replayOptions.stopGlobal);
     return { app, hydrated: false, mismatches: [] };
   }
 
-  const { stack, activeFrame, nextMarkerKey } = createBoundaryTracker();
-  const mismatches: HydrationMismatch[] = [...duplicateMismatches];
-  const adopted = new Set<Node>();
-  const parentStates = new WeakMap<Element, ParentState>();
-  const textOffsets = new WeakMap<Text, number>();
-  const pendingTexts = new Map<Text, PendingText>();
-  const touchedParents = new Set<Element>();
+  const stack: BoundaryFrame[] = [{ scope: '', marker: 0, id: 0 }];
+  const frame = (): BoundaryFrame => stack[stack.length - 1]!;
+  const nextKey = (): string => {
+    const f = frame();
+    const n = f.marker++;
+    return f.scope ? `${f.scope}:${n}` : String(n);
+  };
   const cleanups: Array<() => void> = [];
 
   const defineTemp = (obj: object, prop: string, descriptor: PropertyDescriptor): void => {
     const prev = Object.getOwnPropertyDescriptor(obj, prop);
-    Object.defineProperty(obj, prop, { configurable: true, ...descriptor });
+    Object.defineProperty(obj, prop, {
+      configurable: true,
+      ...('value' in descriptor && { writable: true }),
+      ...descriptor,
+    });
     cleanups.push(() => {
       if (prev) Object.defineProperty(obj, prop, prev);
       else delete (obj as Record<string, unknown>)[prop];
     });
   };
 
-  const origAppendChild = Node.prototype.appendChild;
-  const origInsertBefore = Node.prototype.insertBefore;
+  const origAppend = Node.prototype.appendChild;
+  const origInsert = Node.prototype.insertBefore;
   const origCreateElement = doc.createElement;
   const origCreateElementNS = doc.createElementNS;
   const origCreateComment = doc.createComment;
-  const origCreateTextNode = doc.createTextNode;
   const prevProvider = getClientSsrContextProvider();
 
-  const textReconciler = createTextReconciler(
-    doc,
-    adopted,
-    parentStates,
-    textOffsets,
-    pendingTexts,
-    touchedParents,
-    mismatches,
-    origAppendChild,
-    origInsertBefore,
-    origCreateTextNode,
-  );
-  const tryAdoptElement = createElementAdopter(
+  const session: HydrationSession = {
     doc,
     markers,
-    adopted,
+    adopted: new Set<Node>(),
+    attached: new Set<Node>(),
+    serverTexts,
     dirtySelects,
-    parentStates,
-    textOffsets,
-    pendingTexts,
-    touchedParents,
-    mismatches,
+    parentStates: new WeakMap(),
+    textOffsets: new WeakMap(),
+    pendingTexts: new Map(),
+    mismatches: [...duplicateMismatches],
     defineTemp,
-    activeFrame,
-    nextMarkerKey,
-    textReconciler,
-    origAppendChild,
-    origInsertBefore,
-    origCreateTextNode,
-  );
+    frame,
+    nextKey,
+    place: (parent, child, ref) =>
+      ref !== null && ref.parentNode === parent ? origInsert.call(parent, child, ref) : origAppend.call(parent, child),
+  };
+  const { adopted } = session;
+
+  const textReconciler = createTextReconciler(session);
+  const tryAdoptElement = createElementAdopter(session, textReconciler);
 
   const context: ActiveSsrContext = {
     isServer: false,
     createId(prefix = 'c'): string {
-      const f = activeFrame();
+      const f = frame();
       const n = f.id++;
       return f.scope ? `${f.scope}:${prefix}-${n}` : `${prefix}-${n}`;
     },
@@ -131,7 +127,7 @@ export function hydrate<T extends Control | HTMLElement>(
       if (typeof scope !== 'string' || !isValidBoundaryScope(scope)) {
         throw new RangeError(`Invalid hydration boundary scope: ${JSON.stringify(scope)}`);
       }
-      const parent = activeFrame();
+      const parent = frame();
       stack.push({ scope: parent.scope ? `${parent.scope}/${scope}` : scope, marker: 0, id: 0 });
       try {
         return assertSyncBoundaryResult(fn());
@@ -146,7 +142,6 @@ export function hydrate<T extends Control | HTMLElement>(
     setClientSsrContextProvider(() => context);
 
     defineTemp(doc, 'createElement', {
-      writable: true,
       value(tagName: string, creationOptions?: ElementCreationOptions): HTMLElement {
         return (tryAdoptElement(tagName, HTML_NS) ??
           origCreateElement.call(doc, tagName, creationOptions)) as HTMLElement;
@@ -154,7 +149,6 @@ export function hydrate<T extends Control | HTMLElement>(
     });
 
     defineTemp(doc, 'createElementNS', {
-      writable: true,
       value(namespaceURI: string | null, qualifiedName: string, creationOptions?: ElementCreationOptions): Element {
         return (
           tryAdoptElement(qualifiedName, namespaceURI) ??
@@ -164,10 +158,9 @@ export function hydrate<T extends Control | HTMLElement>(
     });
 
     defineTemp(doc, 'createComment', {
-      writable: true,
       value(data: string): Comment {
         if (data === '') {
-          const key = nextMarkerKey();
+          const key = nextKey();
           const existing = markers.get(key);
           if (existing?.nodeType === 8 && !adopted.has(existing)) {
             adopted.add(existing);
@@ -180,12 +173,12 @@ export function hydrate<T extends Control | HTMLElement>(
 
     app = render();
 
-    textReconciler.reconcileTrailingText();
-    collectUnadoptedMismatches(markers, adopted, mismatches);
+    textReconciler[2]();
+    collectUnadoptedMismatches(app, session);
   } finally {
     for (let i = cleanups.length - 1; i >= 0; i--) cleanups[i]!();
     setClientSsrContextProvider(prevProvider);
   }
 
-  return finalizeHydration(container, app, adopted, dirtySelects, mismatches, options, render, replayOptions);
+  return finalizeHydration(container, app, session, options, render, replayOptions);
 }

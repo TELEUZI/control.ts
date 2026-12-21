@@ -1,5 +1,4 @@
-import type { HydrationMismatch } from '../../shared/types';
-import type { ParentState, PendingText } from './session';
+import { HTML_NS, type HydrationSession, type ParentState, pushMismatch } from './session';
 
 function findScanStart(adopted: Set<Node>, el: Element, state: ParentState, refChild: Node | null): Node | null {
   if (refChild !== null && refChild.parentNode === el) {
@@ -15,27 +14,16 @@ function findScanStart(adopted: Set<Node>, el: Element, state: ParentState, refC
   return next !== null && next.parentNode === el ? next : next === null ? null : el.firstChild;
 }
 
-export interface TextReconciler {
-  reconcileStringText(el: Element, state: ParentState, text: string): boolean;
-  reconcileTextNode(el: Element, state: ParentState, textNode: Text, refChild: Node | null): Text;
-  reconcileTrailingText(): void;
-}
+export type TextReconciler = [
+  reconcileStringText: (el: Element, state: ParentState, text: string) => boolean,
+  reconcileTextNode: (el: Element, state: ParentState, textNode: Text, refChild: Node | null) => Text,
+  reconcileTrailingText: () => void,
+];
 
-export function createTextReconciler(
-  doc: Document,
-  adopted: Set<Node>,
-  parentStates: WeakMap<Element, ParentState>,
-  textOffsets: WeakMap<Text, number>,
-  pendingTexts: Map<Text, PendingText>,
-  touchedParents: Set<Element>,
-  mismatches: HydrationMismatch[],
-  origAppendChild: typeof Node.prototype.appendChild,
-  origInsertBefore: typeof Node.prototype.insertBefore,
-  origCreateTextNode: typeof Document.prototype.createTextNode,
-): TextReconciler {
-  const pushText = (id: string, boundary: string | undefined, expected: string, actual: string, node: Node): void => {
-    mismatches.push({ kind: 'text', id, expected, actual, boundary, node });
-  };
+export function createTextReconciler(session: HydrationSession): TextReconciler {
+  const { doc, adopted, serverTexts, parentStates, textOffsets, pendingTexts, mismatches, place } = session;
+  const pushText = (id: string, boundary: string | undefined, expected: string, actual: string, node: Node): void =>
+    pushMismatch(mismatches, 'text', id, actual, boundary, expected, node);
 
   const settle = (t: Text): void => {
     adopted.add(t);
@@ -65,7 +53,6 @@ export function createTextReconciler(
   };
 
   const reconcileStringText = (el: Element, state: ParentState, text: string): boolean => {
-    touchedParents.add(el);
     if (text === '') return true;
 
     const candidate = findCandidate(el, state, null);
@@ -95,24 +82,18 @@ export function createTextReconciler(
   };
 
   const reconcileTextNode = (el: Element, state: ParentState, textNode: Text, refChild: Node | null): Text => {
-    touchedParents.add(el);
     const text = textNode.data;
     const hasRef = refChild !== null && refChild.parentNode === el;
-
-    const place = (node: Node, target: Node | null): void => {
-      if (target !== null && target.parentNode === el) origInsertBefore.call(el, node, target);
-      else origAppendChild.call(el, node);
-    };
 
     const splitAt = (st: Text, off: number, rem: string): ChildNode | null => {
       const after = st.nextSibling;
       st.data = st.data.slice(0, off);
       textOffsets.set(st, off);
       settle(st);
-      place(textNode, after);
+      place(el, textNode, after);
       if (rem) {
-        const remNode = origCreateTextNode.call(doc, rem);
-        place(remNode, after);
+        const remNode = doc.createTextNode(rem);
+        place(el, remNode, after);
         pendingTexts.set(remNode, { id: state.id, boundary: state.boundary });
         return remNode;
       }
@@ -130,14 +111,14 @@ export function createTextReconciler(
           return textNode;
         }
       }
-      place(textNode, hasRef ? refChild : next);
+      place(el, textNode, hasRef ? refChild : next);
       adopted.add(textNode);
       return textNode;
     }
 
     const candidate = findCandidate(el, state, refChild);
     if (!candidate) {
-      place(textNode, hasRef ? refChild : state.nextChild?.parentNode === el ? state.nextChild : null);
+      place(el, textNode, hasRef ? refChild : state.nextChild?.parentNode === el ? state.nextChild : null);
       adopted.add(textNode);
       if (!hasRef || state.nextChild === refChild) state.nextChild = textNode.nextSibling;
       pushText(state.id, state.boundary, text, '', textNode);
@@ -151,7 +132,7 @@ export function createTextReconciler(
     const actual = matched ? '' : st.data.slice(off);
 
     if (off === 0) {
-      origInsertBefore.call(el, textNode, st);
+      place(el, textNode, st);
       if (matched && text.length < st.data.length) {
         st.data = st.data.slice(text.length);
         textOffsets.set(st, 0);
@@ -174,7 +155,7 @@ export function createTextReconciler(
 
   const reconcileTrailingText = (): void => {
     for (const [t, info] of pendingTexts) {
-      if (!t.isConnected || adopted.has(t)) continue;
+      if (!t.parentNode || adopted.has(t)) continue;
       const offset = textOffsets.get(t) ?? 0;
       if (offset < t.data.length) {
         const rem = t.data.slice(offset);
@@ -186,23 +167,26 @@ export function createTextReconciler(
     }
     pendingTexts.clear();
 
-    for (const parent of touchedParents) {
-      const state = parentStates.get(parent);
+    for (const node of adopted) {
+      if (
+        node.nodeType !== 1 ||
+        ((node as Element).localName === 'textarea' && (node as Element).namespaceURI === HTML_NS)
+      ) {
+        continue;
+      }
+      const state = parentStates.get(node as Element);
       if (!state) continue;
-      let cursor = parent.firstChild;
+      let cursor = node.firstChild;
       while (cursor !== null) {
         const next = cursor.nextSibling;
-        if (cursor.nodeType === 3 && !adopted.has(cursor)) {
-          const stale = cursor as Text;
-          if (stale.data) {
-            stale.remove();
-            pushText(state.id, state.boundary, '', stale.data, stale);
-          }
+        if (cursor.nodeType === 3 && serverTexts.has(cursor as Text) && !adopted.has(cursor)) {
+          cursor.remove();
+          pushText(state.id, state.boundary, '', (cursor as Text).data, node);
         }
         cursor = next;
       }
     }
   };
 
-  return { reconcileStringText, reconcileTextNode, reconcileTrailingText };
+  return [reconcileStringText, reconcileTextNode, reconcileTrailingText];
 }

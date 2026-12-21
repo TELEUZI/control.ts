@@ -108,6 +108,18 @@ const scenarios = [
     budgetGzip: 5600,
     code: `import { hydrateIslands } from '@control.ts/ssr/client';\nconsole.log(hydrateIslands({ counter: () => () => document.createElement('div') }));\n`,
   },
+  {
+    name: 'hydrate + replay (@control.ts/ssr/client)',
+    root: 'packages/ssr',
+    budgetGzip: 6200,
+    code: `import { hydrate, replayQueuedEvents } from '@control.ts/ssr/client';\nconsole.log(hydrate(document.body, () => document.createElement('div'), { replayEvents: replayQueuedEvents }));\n`,
+  },
+  {
+    name: 'hydrateIslands + replay (@control.ts/ssr/client)',
+    root: 'packages/ssr',
+    budgetGzip: 7200,
+    code: `import { hydrateIslands, replayQueuedEvents } from '@control.ts/ssr/client';\nconsole.log(hydrateIslands({ counter: () => () => document.createElement('div') }, { replayEvents: replayQueuedEvents }));\n`,
+  },
 ];
 
 const results = [];
@@ -270,6 +282,22 @@ function verifyDocsSync(measuredResults) {
         { index: 2, field: 'gzipBytes', name: 'Gzipped' },
       ],
     },
+    {
+      label: 'Client hydration `hydrate()` + `replayQueuedEvents()` (`@control.ts/ssr/client`)',
+      scenario: 'hydrate + replay (@control.ts/ssr/client)',
+      columns: [
+        { index: 1, field: 'rawBytes', name: 'Minified' },
+        { index: 2, field: 'gzipBytes', name: 'Gzipped' },
+      ],
+    },
+    {
+      label: 'Island orchestrator `hydrateIslands()` + `replayQueuedEvents()` (`@control.ts/ssr/client`)',
+      scenario: 'hydrateIslands + replay (@control.ts/ssr/client)',
+      columns: [
+        { index: 1, field: 'rawBytes', name: 'Minified' },
+        { index: 2, field: 'gzipBytes', name: 'Gzipped' },
+      ],
+    },
   ]);
 
   checkDoc('docs/getting-started.md', [
@@ -366,6 +394,24 @@ function verifyDocsSync(measuredResults) {
     {
       label: '`hydrateIslands` (`@control.ts/ssr/client`)',
       scenario: 'hydrateIslands (@control.ts/ssr/client)',
+      columns: [
+        { index: 1, field: 'rawBytes', name: 'Minified (B)' },
+        { index: 2, field: 'gzipBytes', name: 'Gzipped (B)' },
+        { index: 3, field: 'budgetGzip', name: 'Budget (B)' },
+      ],
+    },
+    {
+      label: '`hydrate + replay` (`@control.ts/ssr/client`)',
+      scenario: 'hydrate + replay (@control.ts/ssr/client)',
+      columns: [
+        { index: 1, field: 'rawBytes', name: 'Minified (B)' },
+        { index: 2, field: 'gzipBytes', name: 'Gzipped (B)' },
+        { index: 3, field: 'budgetGzip', name: 'Budget (B)' },
+      ],
+    },
+    {
+      label: '`hydrateIslands + replay` (`@control.ts/ssr/client`)',
+      scenario: 'hydrateIslands + replay (@control.ts/ssr/client)',
       columns: [
         { index: 1, field: 'rawBytes', name: 'Minified (B)' },
         { index: 2, field: 'gzipBytes', name: 'Gzipped (B)' },

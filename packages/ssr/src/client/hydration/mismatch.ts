@@ -1,11 +1,11 @@
-import type { Control } from '@control.ts/control';
+import { type Control, isControl } from '@control.ts/control';
 import { mount } from '@control.ts/control/mount';
 
 import type { HydrationMismatch } from '../../shared/types';
 import type { HydrateOptions, HydrateResult } from '../hydrate';
 import type { ReplayQueuedEventsOptions } from '../replay';
 import { restoreDirtySelects } from './forms';
-import { boundaryOf, destroyIfControl, type DirtySelectState } from './session';
+import { destroyIfControl, type HydrationSession, markerName, pushMismatch } from './session';
 
 const MISMATCH_ERROR_BRAND = /* @__PURE__ */ Symbol.for('control.ts.ssr.hydrationMismatchError');
 
@@ -28,33 +28,44 @@ export class HydrationMismatchError extends Error {
   }
 }
 
-export function collectUnadoptedMismatches(
-  markers: Map<string, Node>,
-  adopted: Set<Node>,
-  mismatches: HydrationMismatch[],
-): void {
+export function collectUnadoptedMismatches(app: Control | HTMLElement, session: HydrationSession): void {
+  const rootNode = isControl(app) ? app.node : app;
+  const { markers, adopted, attached, mismatches } = session;
   for (const [key, node] of markers) {
-    if (!adopted.has(node)) {
-      mismatches.push({
-        kind: 'unadopted-node',
-        id: key,
-        actual: node.nodeType === 1 ? (node as Element).localName : '#comment',
-        boundary: boundaryOf(key),
-      });
+    if (!adopted.has(node) || (node !== rootNode && (!attached.has(node) || !rootNode.contains(node)))) {
+      pushMismatch(mismatches, 'unadopted-node', key, markerName(node));
     }
   }
+}
+
+export function mountAndReplay<T extends Control | HTMLElement>(
+  container: HTMLElement,
+  app: T,
+  options: HydrateOptions,
+  replayOptions: ReplayQueuedEventsOptions,
+  mismatches?: HydrationMismatch[],
+  skipReplay?: boolean,
+): T {
+  try {
+    if (mismatches?.length) options.onMismatch?.(mismatches);
+    mount(container, app);
+    if (!skipReplay) options.replayEvents?.(container, replayOptions);
+  } catch (error) {
+    destroyIfControl(app);
+    throw error;
+  }
+  return app;
 }
 
 export function finalizeHydration<T extends Control | HTMLElement>(
   container: HTMLElement,
   app: T,
-  adopted: Set<Node>,
-  dirtySelects: Map<HTMLSelectElement, DirtySelectState>,
-  mismatches: HydrationMismatch[],
+  session: HydrationSession,
   options: HydrateOptions,
   render: () => T,
   replayOptions: ReplayQueuedEventsOptions,
 ): HydrateResult<T> {
+  const { adopted, dirtySelects, mismatches } = session;
   const hasStructural = mismatches.some((m) => m.kind !== 'text');
 
   if (!hasStructural) {
@@ -63,14 +74,7 @@ export function finalizeHydration<T extends Control | HTMLElement>(
       if (node.nodeType === 1) (node as Element).removeAttribute('data-ch');
       else if (node.nodeType === 8) (node as Comment).data = '';
     }
-    try {
-      if (mismatches.length > 0) options.onMismatch?.(mismatches);
-      mount(container, app);
-      options.replayEvents?.(container, replayOptions);
-    } catch (error) {
-      destroyIfControl(app);
-      throw error;
-    }
+    mountAndReplay(container, app, options, replayOptions, mismatches);
     return { app, hydrated: true, mismatches };
   }
 
@@ -82,8 +86,6 @@ export function finalizeHydration<T extends Control | HTMLElement>(
   if (options.mismatchStrategy === 'throw') throw new HydrationMismatchError(mismatches);
 
   options.onFallback?.('mismatch');
-  const recovered = render();
-  mount(container, recovered);
-  options.replayEvents?.(container, replayOptions);
+  const recovered = mountAndReplay(container, render(), options, replayOptions);
   return { app: recovered, hydrated: false, mismatches };
 }

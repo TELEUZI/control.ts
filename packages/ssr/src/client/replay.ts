@@ -17,6 +17,7 @@ interface QueuedEvent {
   clientY?: number;
   data?: string | null;
   inputType?: string;
+  submitter?: HTMLElement | null;
 }
 
 interface EventReplayHandle {
@@ -73,7 +74,9 @@ function createReplayEvent(e: QueuedEvent): Event {
   if (type === 'input' && typeof InputEvent === 'function') {
     return new InputEvent(type, { ...init, data: e.data ?? null, inputType: e.inputType ?? '' });
   }
-  if (type === 'submit' && typeof SubmitEvent === 'function') return new SubmitEvent('submit', init);
+  if (type === 'submit' && typeof SubmitEvent === 'function') {
+    return new SubmitEvent('submit', e.submitter instanceof HTMLElement ? { ...init, submitter: e.submitter } : init);
+  }
   return new Event(type, init);
 }
 
@@ -81,6 +84,21 @@ function isInsideNestedIsland(target: Node, container: HTMLElement): boolean {
   const el = target instanceof Element ? target : target.parentElement;
   const island = el?.closest('[data-control-island]');
   return Boolean(island && island !== container && container.contains(island));
+}
+
+function getLabelControl(target: Node, container: HTMLElement): HTMLElement | null {
+  const el = target instanceof Element ? target : target.parentElement;
+  const label = el?.closest('label');
+  if (!label || !container.contains(label)) return null;
+  if (el?.closest('a[href],button,input,select,textarea,details,summary,label') !== label) return null;
+  const control = label.control as HTMLElement | null;
+  return control &&
+    !(control as HTMLInputElement).disabled &&
+    !control.contains(target) &&
+    container.contains(control) &&
+    !isInsideNestedIsland(control, container)
+    ? control
+    : null;
 }
 
 function getSubmitForm(target: Node, container: HTMLElement): HTMLFormElement | null {
@@ -162,37 +180,68 @@ export function replayQueuedEvents(container: HTMLElement, options: ReplayQueued
   replay.queue.length = 0;
   replay.queue.push(...remaining);
 
+  const pendingSkipClicks = new Map<HTMLElement, number>();
   const pendingSkipSubmits = new Map<HTMLFormElement, number>();
-  const pendingSkipInput = new Map<HTMLInputElement, number>();
-  const pendingSkipChange = new Map<HTMLInputElement, number>();
+  const pendingSkipInput = new Map<HTMLElement, number>();
+  const pendingSkipChange = new Map<HTMLElement, number>();
+  const savedCheckboxes = new Map<HTMLInputElement, boolean>();
+  const checkboxToggleCounts = new Map<HTMLInputElement, number>();
+  const pairedCheckboxClicks = new Map<HTMLInputElement, number>();
+  const isEnabledCheckbox = (node: Node | null): node is HTMLInputElement =>
+    node instanceof HTMLInputElement && !node.disabled && node.type === 'checkbox';
+
+  for (const { entry, target } of toReplay) {
+    if (entry.type !== 'click') continue;
+    const labelControl = getLabelControl(target, container);
+    if (isEnabledCheckbox(labelControl)) {
+      addSkip(checkboxToggleCounts, labelControl);
+      addSkip(pairedCheckboxClicks, labelControl);
+    } else if (isEnabledCheckbox(target) && !consumeSkip(pairedCheckboxClicks, target)) {
+      addSkip(checkboxToggleCounts, target);
+    }
+  }
+  for (const [cb, count] of checkboxToggleCounts) {
+    savedCheckboxes.set(cb, cb.checked);
+    if (count % 2 === 1) cb.checked = !cb.checked;
+  }
+
   let dispatched = 0;
+  let completed = false;
 
   const prevPaused = replay.paused;
   replay.paused = true;
   try {
     for (const { entry, target } of toReplay) {
       const { type } = entry;
+      if (type === 'click' && target instanceof HTMLElement && consumeSkip(pendingSkipClicks, target)) continue;
       if (type === 'submit' && target instanceof HTMLFormElement && consumeSkip(pendingSkipSubmits, target)) continue;
-      if (type === 'input' && target instanceof HTMLInputElement && consumeSkip(pendingSkipInput, target)) continue;
-      if (type === 'change' && target instanceof HTMLInputElement && consumeSkip(pendingSkipChange, target)) continue;
+      if (type === 'input' && target instanceof HTMLElement && consumeSkip(pendingSkipInput, target)) continue;
+      if (type === 'change' && target instanceof HTMLElement && consumeSkip(pendingSkipChange, target)) continue;
 
       if (type === 'click') {
-        const form = getSubmitForm(target, container);
+        const labelControl = getLabelControl(target, container);
+        const control = labelControl ?? target;
+        const form = getSubmitForm(control, container);
         let nativeSubmitFired = false;
         const onSubmit = (): void => {
           nativeSubmitFired = true;
         };
         if (form) form.addEventListener('submit', onSubmit, true);
 
-        const isCheckable =
-          target instanceof HTMLInputElement &&
-          !target.disabled &&
-          (target.type === 'checkbox' || target.type === 'radio');
-        const checkable = isCheckable ? target : null;
-        let savedChecked = false;
+        const checkable =
+          control instanceof HTMLInputElement &&
+          !control.disabled &&
+          (control.type === 'checkbox' || control.type === 'radio')
+            ? control
+            : null;
+        const observed = checkable ?? labelControl;
         let savedRadio: HTMLInputElement | null = null;
+        let controlClickEvent = null as Event | null;
         let nativeInputFired = false;
         let nativeChangeFired = false;
+        const onControlClick = (e: Event): void => {
+          controlClickEvent = e;
+        };
         const onInput = (): void => {
           nativeInputFired = true;
         };
@@ -200,40 +249,36 @@ export function replayQueuedEvents(container: HTMLElement, options: ReplayQueued
           nativeChangeFired = true;
         };
 
-        if (checkable) {
-          checkable.addEventListener('input', onInput, true);
-          checkable.addEventListener('change', onChange, true);
-          if (checkable.type === 'checkbox') {
-            savedChecked = checkable.checked;
-            checkable.checked = !savedChecked;
-          } else {
-            savedRadio = getCheckedRadio(checkable);
-          }
+        if (labelControl) labelControl.addEventListener('click', onControlClick, true);
+        if (observed) {
+          observed.addEventListener('input', onInput, true);
+          observed.addEventListener('change', onChange, true);
         }
+        if (checkable?.type === 'radio') savedRadio = getCheckedRadio(checkable);
 
         const event = createReplayEvent(entry);
         try {
           target.dispatchEvent(event);
           dispatched++;
         } finally {
+          const prevented = event.defaultPrevented || Boolean(controlClickEvent?.defaultPrevented);
+          if (labelControl) {
+            labelControl.removeEventListener('click', onControlClick, true);
+            if (controlClickEvent !== null || event.defaultPrevented) addSkip(pendingSkipClicks, labelControl);
+          }
           if (form) {
             form.removeEventListener('submit', onSubmit, true);
-            if (nativeSubmitFired || event.defaultPrevented) {
-              addSkip(pendingSkipSubmits, form);
-            }
+            if (nativeSubmitFired || prevented) addSkip(pendingSkipSubmits, form);
           }
-          if (checkable) {
-            checkable.removeEventListener('input', onInput, true);
-            checkable.removeEventListener('change', onChange, true);
-            if (checkable.type === 'checkbox') {
-              checkable.checked = savedChecked;
-            } else if (savedRadio) {
-              savedRadio.checked = true;
-            } else {
-              checkable.checked = false;
-            }
-            if (nativeInputFired || event.defaultPrevented) addSkip(pendingSkipInput, checkable);
-            if (nativeChangeFired || event.defaultPrevented) addSkip(pendingSkipChange, checkable);
+          if (observed) {
+            observed.removeEventListener('input', onInput, true);
+            observed.removeEventListener('change', onChange, true);
+            if (nativeInputFired || prevented) addSkip(pendingSkipInput, observed);
+            if (nativeChangeFired || prevented) addSkip(pendingSkipChange, observed);
+          }
+          if (checkable?.type === 'radio') {
+            if (savedRadio) savedRadio.checked = true;
+            else checkable.checked = false;
           }
         }
         continue;
@@ -242,7 +287,11 @@ export function replayQueuedEvents(container: HTMLElement, options: ReplayQueued
       target.dispatchEvent(createReplayEvent(entry));
       dispatched++;
     }
+    completed = true;
   } finally {
+    if (!completed) {
+      for (const [cb, saved] of savedCheckboxes) cb.checked = saved;
+    }
     replay.paused = prevPaused;
   }
 

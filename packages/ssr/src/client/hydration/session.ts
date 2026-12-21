@@ -1,7 +1,8 @@
-import type { Control } from '@control.ts/control';
+import { isControl } from '@control.ts/control';
+
+import type { HydrationMismatch, HydrationMismatchKind } from '../../shared/types';
 
 export const HTML_NS = 'http://www.w3.org/1999/xhtml';
-export const CONTROL_BRAND = /* @__PURE__ */ Symbol.for('control.ts/Control');
 
 export interface BoundaryFrame {
   scope: string;
@@ -31,43 +32,49 @@ export interface PendingText {
 
 export type DefineTemp = (obj: object, prop: string, descriptor: PropertyDescriptor) => void;
 
+export type PlaceNode = (parent: Node, child: Node, ref: Node | null) => Node;
+
+export interface HydrationSession {
+  doc: Document;
+  markers: Map<string, Node>;
+  adopted: Set<Node>;
+  attached: Set<Node>;
+  serverTexts: WeakSet<Text>;
+  dirtySelects: Map<HTMLSelectElement, DirtySelectState>;
+  parentStates: WeakMap<Element, ParentState>;
+  textOffsets: WeakMap<Text, number>;
+  pendingTexts: Map<Text, PendingText>;
+  mismatches: HydrationMismatch[];
+  defineTemp: DefineTemp;
+  frame: () => BoundaryFrame;
+  nextKey: () => string;
+  place: PlaceNode;
+}
+
 export function boundaryOf(key: string): string | undefined {
   const idx = key.lastIndexOf(':');
   return idx === -1 ? undefined : key.slice(0, idx);
 }
 
+export function markerName(node: Node): string {
+  return node.nodeType === 1 ? (node as Element).localName : '#comment';
+}
+
+export function pushMismatch(
+  list: HydrationMismatch[],
+  kind: HydrationMismatchKind,
+  id: string,
+  actual: string,
+  boundary = boundaryOf(id),
+  expected?: string,
+  node?: Node,
+): void {
+  const entry: HydrationMismatch = { kind, id, actual, boundary };
+  if (expected !== undefined) entry.expected = expected;
+  if (node !== undefined) entry.node = node;
+  list.push(entry);
+}
+
 export function destroyIfControl(app: unknown): void {
-  if (
-    typeof app === 'object' &&
-    app !== null &&
-    (app as Record<symbol, unknown>)[CONTROL_BRAND] === true &&
-    typeof (app as Control).destroy === 'function'
-  ) {
-    (app as Control).destroy();
-  }
-}
-
-export function findPropertyDescriptor(target: object, prop: string): PropertyDescriptor | undefined {
-  let proto = Object.getPrototypeOf(target) as object | null;
-  while (proto) {
-    const desc = Object.getOwnPropertyDescriptor(proto, prop);
-    if (desc) return desc;
-    proto = Object.getPrototypeOf(proto) as object | null;
-  }
-  return undefined;
-}
-
-export function createBoundaryTracker(): {
-  stack: BoundaryFrame[];
-  activeFrame: () => BoundaryFrame;
-  nextMarkerKey: () => string;
-} {
-  const stack: BoundaryFrame[] = [{ scope: '', marker: 0, id: 0 }];
-  const activeFrame = (): BoundaryFrame => stack[stack.length - 1]!;
-  const nextMarkerKey = (): string => {
-    const f = activeFrame();
-    const n = f.marker++;
-    return f.scope ? `${f.scope}:${n}` : String(n);
-  };
-  return { stack, activeFrame, nextMarkerKey };
+  if (isControl(app) && typeof app.destroy === 'function') app.destroy();
 }
