@@ -31,9 +31,9 @@ describe('Concurrency isolation & lifecycle teardown', () => {
       expect(html).toContain(`data-request="${index}"`);
       expect(html).toContain(`class="before-${index}"`);
       expect(html).toContain('>req-0<');
-      expect(html).toContain(`data-inner="p:${index}:item-0"`);
+      expect(html).toContain(`data-inner="p%3A${index}:item-0"`);
       expect(html).toContain(`>req-${index}-req-1<`);
-      expect(html).toContain(`data-ch="p:${index}:0"`);
+      expect(html).toContain(`data-ch="p%3A${index}:0"`);
     }
   });
 

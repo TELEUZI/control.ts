@@ -237,9 +237,9 @@ describe('SsrDocument & DOM parity (pure Node)', () => {
     expect(html).toContain('id="name-0"');
     expect(html).toContain('<!--ch:');
     expect(html).toContain('Banner!');
-    expect(html).toContain('<ul data-ch="p:list:0">');
-    expect(html).toContain('<li data-ch="p:list:1" data-key="1">Alpha</li>');
-    expect(html).toContain('<li data-ch="p:list:2" data-key="2">Beta</li>');
+    expect(html).toContain('<ul data-ch="p%3Alist:0">');
+    expect(html).toContain('<li data-ch="p%3Alist:1" data-key="1">Alpha</li>');
+    expect(html).toContain('<li data-ch="p%3Alist:2" data-key="2">Beta</li>');
   });
 
   it('renders Astro-style islands with scoped markers and escaped props', () => {

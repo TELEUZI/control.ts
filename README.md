@@ -88,6 +88,31 @@ In this example:
 - The `className` for the button is computed dynamically using `$$`, a computed signal that combines the `'btn'` class with any additional classes provided through the `className` prop.
 - `getValue$` retrieves the current value from either a signal or a plain value.
 
+## SSR & Hydration
+
+`@control.ts/ssr` renders components on the server and hydrates them non-destructively in the browser:
+
+- **Opt-in event replay:** pass `replayQueuedEvents` explicitly when you want pre-hydration events captured by `renderEventReplayScript()` replayed after hydration.
+- **Repeated standalone islands:** share a `createRenderContext()` across repeated `renderIsland()` calls of the same name so each island receives a unique scope and deterministic IDs.
+- **Managed table rows:** wrap `tr$()` rows in an explicit `tbody$()` inside `table$()` so client ownership matches the browser's HTML parser.
+
+```typescript
+import { hydrate, replayQueuedEvents } from '@control.ts/ssr/client';
+import { createRenderContext, renderIsland } from '@control.ts/ssr/server';
+import { table$, tbody$, td$, tr$ } from '@control.ts/signals';
+
+const Table = () => table$({}, tbody$({}, tr$({}, td$({ txt: 'Ada' }))));
+
+const ctx = createRenderContext();
+const first = renderIsland('UserTable', Table, { context: ctx });
+const second = renderIsland('UserTable', Table, { context: ctx });
+void first;
+void second;
+
+const container = document.getElementById('app')!;
+hydrate(container, Table, { replayEvents: replayQueuedEvents });
+```
+
 ## Bundle Size
 
 All element and component factories are tree-shakable, so you only pay for the layer you import. Measured consumer bundles (Vite production build, ES2020, minified + gzipped):
@@ -100,10 +125,10 @@ All element and component factories are tree-shakable, so you only pay for the l
 | Reactive `button$()` + `Signal` (`@control.ts/signals`, incl. `@preact/signals-core`)      | 12,644 B | 4,335 B |
 | Route matcher `matchRoute()` (`@control.ts/router/matcher`)                                |    645 B |   397 B |
 | Core `createRouter()` + `defineRoute()` (`@control.ts/router`)                             |  4,490 B | 1,946 B |
-| Client hydration `hydrate()` (`@control.ts/ssr/client`)                                    | 11,680 B | 4,578 B |
-| Island orchestrator `hydrateIslands()` (`@control.ts/ssr/client`)                          | 14,441 B | 5,563 B |
-| Client hydration `hydrate()` + `replayQueuedEvents()` (`@control.ts/ssr/client`)           | 15,867 B | 5,990 B |
-| Island orchestrator `hydrateIslands()` + `replayQueuedEvents()` (`@control.ts/ssr/client`) | 18,628 B | 6,904 B |
+| Client hydration `hydrate()` (`@control.ts/ssr/client`)                                    | 11,234 B | 4,589 B |
+| Island orchestrator `hydrateIslands()` (`@control.ts/ssr/client`)                          | 13,874 B | 5,551 B |
+| Client hydration `hydrate()` + `replayQueuedEvents()` (`@control.ts/ssr/client`)           | 15,712 B | 6,143 B |
+| Island orchestrator `hydrateIslands()` + `replayQueuedEvents()` (`@control.ts/ssr/client`) | 18,352 B | 7,024 B |
 
 Reproduce these measurements and verify bundle budgets locally with:
 

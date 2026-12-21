@@ -32,6 +32,10 @@ export function getClientSsrContextProvider(): ContextProvider | undefined {
   return getRegistry().clientProvider;
 }
 
+export function encodeScopePart(part: string): string {
+  return part.replace(/[%:/]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+}
+
 export function isValidBoundaryScope(scope: string): boolean {
   if (scope.length === 0 || scope.includes('--')) return false;
   for (let i = 0; i < scope.length; i++) {
@@ -41,6 +45,12 @@ export function isValidBoundaryScope(scope: string): boolean {
     }
   }
   return !/\s/.test(scope);
+}
+
+export function assertValidBoundaryScope(scope: string): void {
+  if (typeof scope !== 'string' || !isValidBoundaryScope(scope)) {
+    throw new RangeError(`Invalid hydration boundary scope: ${JSON.stringify(scope)}`);
+  }
 }
 
 /**

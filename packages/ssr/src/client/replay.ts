@@ -18,6 +18,8 @@ interface QueuedEvent {
   data?: string | null;
   inputType?: string;
   submitter?: HTMLElement | null;
+  __ck?: boolean;
+  __ns?: number;
 }
 
 interface EventReplayHandle {
@@ -101,14 +103,18 @@ function getLabelControl(target: Node, container: HTMLElement): HTMLElement | nu
     : null;
 }
 
-function getSubmitForm(target: Node, container: HTMLElement): HTMLFormElement | null {
+function getSubmitInfo(target: Node, container: HTMLElement): [HTMLElement, HTMLFormElement] | null {
   const control = (target instanceof Element ? target : target.parentElement)?.closest('button, input');
   if (!control || !container.contains(control)) return null;
   if (control instanceof HTMLButtonElement) {
-    return !control.disabled && (control.type === 'submit' || !control.hasAttribute('type')) ? control.form : null;
+    return !control.disabled && (control.type === 'submit' || !control.hasAttribute('type')) && control.form
+      ? [control, control.form]
+      : null;
   }
   if (control instanceof HTMLInputElement) {
-    return !control.disabled && (control.type === 'submit' || control.type === 'image') ? control.form : null;
+    return !control.disabled && (control.type === 'submit' || control.type === 'image') && control.form
+      ? [control, control.form]
+      : null;
   }
   return null;
 }
@@ -180,29 +186,31 @@ export function replayQueuedEvents(container: HTMLElement, options: ReplayQueued
   replay.queue.length = 0;
   replay.queue.push(...remaining);
 
-  const pendingSkipClicks = new Map<HTMLElement, number>();
-  const pendingSkipSubmits = new Map<HTMLFormElement, number>();
-  const pendingSkipInput = new Map<HTMLElement, number>();
-  const pendingSkipChange = new Map<HTMLElement, number>();
+  const doc = container.ownerDocument;
+  const skipClicks = new Map<HTMLElement, number>();
+  const skipInput = new Map<HTMLElement, number>();
+  const skipChange = new Map<HTMLElement, number>();
+  const skipSubmits = new Map<HTMLFormElement, HTMLElement[]>();
   const savedCheckboxes = new Map<HTMLInputElement, boolean>();
-  const checkboxToggleCounts = new Map<HTMLInputElement, number>();
-  const pairedCheckboxClicks = new Map<HTMLInputElement, number>();
+  const logicalChecked = new Map<HTMLInputElement, boolean>();
+  const fallbackToggles = new Map<HTMLInputElement, number>();
   const isEnabledCheckbox = (node: Node | null): node is HTMLInputElement =>
     node instanceof HTMLInputElement && !node.disabled && node.type === 'checkbox';
 
+  // Snapshot initial checkbox DOM state and derive pre-interaction logical state.
   for (const { entry, target } of toReplay) {
-    if (entry.type !== 'click') continue;
-    const labelControl = getLabelControl(target, container);
-    if (isEnabledCheckbox(labelControl)) {
-      addSkip(checkboxToggleCounts, labelControl);
-      addSkip(pairedCheckboxClicks, labelControl);
-    } else if (isEnabledCheckbox(target) && !consumeSkip(pairedCheckboxClicks, target)) {
-      addSkip(checkboxToggleCounts, target);
+    if (entry.type !== 'click' || !isEnabledCheckbox(target)) continue;
+    if (!savedCheckboxes.has(target)) {
+      savedCheckboxes.set(target, target.checked);
+      if (typeof entry.__ck === 'boolean') logicalChecked.set(target, !entry.__ck);
     }
+    if (typeof entry.__ck !== 'boolean') addSkip(fallbackToggles, target);
   }
-  for (const [cb, count] of checkboxToggleCounts) {
-    savedCheckboxes.set(cb, cb.checked);
-    if (count % 2 === 1) cb.checked = !cb.checked;
+  for (const [cb, k] of fallbackToggles) {
+    if (!logicalChecked.has(cb)) {
+      const finalChecked = savedCheckboxes.get(cb)!;
+      logicalChecked.set(cb, k % 2 === 1 ? !finalChecked : finalChecked);
+    }
   }
 
   let dispatched = 0;
@@ -213,72 +221,95 @@ export function replayQueuedEvents(container: HTMLElement, options: ReplayQueued
   try {
     for (const { entry, target } of toReplay) {
       const { type } = entry;
-      if (type === 'click' && target instanceof HTMLElement && consumeSkip(pendingSkipClicks, target)) continue;
-      if (type === 'submit' && target instanceof HTMLFormElement && consumeSkip(pendingSkipSubmits, target)) continue;
-      if (type === 'input' && target instanceof HTMLElement && consumeSkip(pendingSkipInput, target)) continue;
-      if (type === 'change' && target instanceof HTMLElement && consumeSkip(pendingSkipChange, target)) continue;
+      if (type === 'click' && target instanceof HTMLElement && consumeSkip(skipClicks, target)) continue;
+      if (type === 'input' && target instanceof HTMLElement && consumeSkip(skipInput, target)) continue;
+      if (type === 'change' && target instanceof HTMLElement && consumeSkip(skipChange, target)) continue;
+      if (type === 'submit' && target instanceof HTMLFormElement) {
+        const pending = skipSubmits.get(target);
+        if (pending?.length) {
+          const submitter = entry.submitter;
+          const idx = pending.findIndex((btn) => !submitter || submitter === btn);
+          if (idx !== -1) {
+            pending.splice(idx, 1);
+            continue;
+          }
+        }
+      }
 
       if (type === 'click') {
-        const labelControl = getLabelControl(target, container);
-        const control = labelControl ?? target;
-        const form = getSubmitForm(control, container);
-        let nativeSubmitFired = false;
-        const onSubmit = (): void => {
-          nativeSubmitFired = true;
-        };
-        if (form) form.addEventListener('submit', onSubmit, true);
-
-        const checkable =
-          control instanceof HTMLInputElement &&
-          !control.disabled &&
-          (control.type === 'checkbox' || control.type === 'radio')
-            ? control
-            : null;
-        const observed = checkable ?? labelControl;
-        let savedRadio: HTMLInputElement | null = null;
-        let controlClickEvent = null as Event | null;
-        let nativeInputFired = false;
-        let nativeChangeFired = false;
-        const onControlClick = (e: Event): void => {
-          controlClickEvent = e;
-        };
-        const onInput = (): void => {
-          nativeInputFired = true;
-        };
-        const onChange = (): void => {
-          nativeChangeFired = true;
-        };
-
-        if (labelControl) labelControl.addEventListener('click', onControlClick, true);
-        if (observed) {
-          observed.addEventListener('input', onInput, true);
-          observed.addEventListener('change', onChange, true);
+        const checkbox = isEnabledCheckbox(target) ? target : null;
+        const radio = target instanceof HTMLInputElement && !target.disabled && target.type === 'radio' ? target : null;
+        const prevChecked = checkbox ? logicalChecked.get(checkbox)! : false;
+        const targetChecked = !prevChecked;
+        if (checkbox) {
+          // Pre-activation inside dispatchEvent flips checked back to targetChecked for JS listeners.
+          checkbox.checked = prevChecked;
         }
-        if (checkable?.type === 'radio') savedRadio = getCheckedRadio(checkable);
+        const savedRadio = radio ? getCheckedRadio(radio) : null;
 
         const event = createReplayEvent(entry);
+        const origPrevent = event.preventDefault;
+        const origStopProp = event.stopPropagation;
+        const origStopImmediate = event.stopImmediatePropagation;
+        let userPrevented = false;
+        event.preventDefault = function () {
+          userPrevented = true;
+          origPrevent.call(this);
+        };
+        event.stopPropagation = function () {
+          if (event.eventPhase === 1) origPrevent.call(event);
+          origStopProp.call(this);
+        };
+        event.stopImmediatePropagation = function () {
+          origPrevent.call(event);
+          origStopImmediate.call(this);
+        };
+        const blockNative = (): void => {
+          origPrevent.call(event);
+        };
+        target.addEventListener('click', blockNative, false);
+        doc.addEventListener('click', blockNative, false);
         try {
           target.dispatchEvent(event);
           dispatched++;
         } finally {
-          const prevented = event.defaultPrevented || Boolean(controlClickEvent?.defaultPrevented);
-          if (labelControl) {
-            labelControl.removeEventListener('click', onControlClick, true);
-            if (controlClickEvent !== null || event.defaultPrevented) addSkip(pendingSkipClicks, labelControl);
+          target.removeEventListener('click', blockNative, false);
+          doc.removeEventListener('click', blockNative, false);
+          if (checkbox) {
+            if (userPrevented) {
+              checkbox.checked = prevChecked;
+            } else {
+              logicalChecked.set(checkbox, targetChecked);
+              checkbox.checked = targetChecked;
+            }
           }
-          if (form) {
-            form.removeEventListener('submit', onSubmit, true);
-            if (nativeSubmitFired || prevented) addSkip(pendingSkipSubmits, form);
-          }
-          if (observed) {
-            observed.removeEventListener('input', onInput, true);
-            observed.removeEventListener('change', onChange, true);
-            if (nativeInputFired || prevented) addSkip(pendingSkipInput, observed);
-            if (nativeChangeFired || prevented) addSkip(pendingSkipChange, observed);
-          }
-          if (checkable?.type === 'radio') {
+          if (radio) {
             if (savedRadio) savedRadio.checked = true;
-            else checkable.checked = false;
+            else radio.checked = false;
+          }
+          if (userPrevented) {
+            const labelControl = getLabelControl(target, container);
+            if (labelControl) {
+              addSkip(skipClicks, labelControl);
+              addSkip(skipInput, labelControl);
+              addSkip(skipChange, labelControl);
+              if (isEnabledCheckbox(labelControl) && logicalChecked.has(labelControl)) {
+                labelControl.checked = logicalChecked.get(labelControl)!;
+              }
+            }
+            if (checkbox || radio) {
+              addSkip(skipInput, target as HTMLInputElement);
+              addSkip(skipChange, target as HTMLInputElement);
+            }
+            if (!entry.__ns) {
+              const submitInfo = getSubmitInfo(labelControl ?? target, container);
+              if (submitInfo) {
+                const [btn, form] = submitInfo;
+                const list = skipSubmits.get(form);
+                if (list) list.push(btn);
+                else skipSubmits.set(form, [btn]);
+              }
+            }
           }
         }
         continue;

@@ -93,7 +93,7 @@ export function renderEventReplayScript(events: readonly string[], options: { no
   if (events.length === 0) return '';
   const serializedEvents = escapeScriptJson(JSON.stringify(events));
   const nonceAttr = options.nonce ? ` nonce="${escapeAttr(options.nonce)}"` : '';
-  return `<script${nonceAttr}>(function(){var q=window.__CONTROL_EVENT_QUEUE__=[],ev=${serializedEvents},r=window.__CONTROL_EVENT_REPLAY__={queue:q,paused:false,stop:function(){for(var j=0;j<ev.length;j++)document.removeEventListener(ev[j],h,true);}};function h(e){if(r.paused||!e.target||!e.target.closest)return;var el=e.target.closest("[data-ch]");if(!el)return;var isl=e.target.closest("[data-control-island]");if(isl&&!isl.contains(el))return;q.push(e);if(e.type==="submit")e.preventDefault();}for(var i=0;i<ev.length;i++)document.addEventListener(ev[i],h,true);})();</script>`;
+  return `<script${nonceAttr}>(function(){var q=window.__CONTROL_EVENT_QUEUE__=[],ev=${serializedEvents},r=window.__CONTROL_EVENT_REPLAY__={queue:q,paused:false,stop:function(){for(var j=0;j<ev.length;j++)document.removeEventListener(ev[j],h,true);}};function h(e){if(r.paused||!e.target||!e.target.closest)return;var t=e.target,el=t.closest("[data-ch]");if(!el)return;var isl=t.closest("[data-control-island]");if(isl&&!isl.contains(el))return;if(e.type==="click"){if(t.type==="checkbox")e.__ck=t.checked;var lb=t.closest("label"),sb=t.closest("button,input")||(lb&&lb.control),f=sb&&sb.form;if(f&&!f.noValidate&&!sb.formNoValidate&&(sb.type==="submit"||sb.type==="image")&&f.checkValidity&&!f.checkValidity())e.__ns=1;}q.push(e);if(e.type==="submit")e.preventDefault();}for(var i=0;i<ev.length;i++)document.addEventListener(ev[i],h,true);})();</script>`;
 }
 
 function defaultTemplate(lang: string): string {
@@ -194,7 +194,17 @@ function findRawTextBlockEnd(input: string, start: number, lowerTag: string): nu
   return len;
 }
 
-function skipIgnoredBlock(input: string, lt: number, target: string): number {
+function isForeignTag(input: string, nameStart: number, len: number): boolean {
+  for (const tag of ['svg', 'math'] as const) {
+    if (matchesTagNameAt(input, nameStart, tag)) {
+      const after = nameStart + tag.length;
+      if (after < len && isTagDelimiter(input[after])) return true;
+    }
+  }
+  return false;
+}
+
+function skipIgnoredBlock(input: string, lt: number, target: string, inForeign: boolean): number {
   const len = input.length;
   if (input.startsWith('<!--', lt)) {
     const commentEnd = input.indexOf('-->', lt + 4);
@@ -206,6 +216,7 @@ function skipIgnoredBlock(input: string, lt: number, target: string): number {
       if (afterName < len && isTagDelimiter(input[afterName])) {
         const openEnd = findOpeningTagEnd(input, afterName);
         if (openEnd === -1) return len;
+        if (inForeign && input[openEnd - 1] === '/') return openEnd + 1;
         return findRawTextBlockEnd(input, openEnd + 1, rawTag);
       }
     }
@@ -227,9 +238,18 @@ function skipOpeningTag(input: string, lt: number): number {
   return openEnd === -1 ? len : openEnd + 1;
 }
 
+function advanceForeignClose(input: string, lt: number, depth: number): number {
+  if (depth > 0 && input[lt + 1] === '/' && isForeignTag(input, lt + 2, input.length)) {
+    const closeEnd = input.indexOf('>', lt + 2);
+    if (closeEnd !== -1) return closeEnd + 1;
+  }
+  return -1;
+}
+
 function findPlaceholder(input: string, placeholder: string): number {
   const len = input.length;
   let i = 0;
+  let foreignDepth = 0;
 
   while (i < len) {
     const lt = input.indexOf('<', i);
@@ -239,14 +259,22 @@ function findPlaceholder(input: string, placeholder: string): number {
       return lt;
     }
 
-    const skippedTo = skipIgnoredBlock(input, lt, '');
+    const skippedTo = skipIgnoredBlock(input, lt, '', foreignDepth > 0);
     if (skippedTo !== -1) {
       i = skippedTo;
       continue;
     }
 
+    const closeEnd = advanceForeignClose(input, lt, foreignDepth);
+    if (closeEnd !== -1) {
+      foreignDepth--;
+      i = closeEnd;
+      continue;
+    }
+
     const tagEnd = skipOpeningTag(input, lt);
     if (tagEnd !== -1) {
+      if (isForeignTag(input, lt + 1, len) && input[tagEnd - 2] !== '/') foreignDepth++;
       i = tagEnd;
       continue;
     }
@@ -261,12 +289,13 @@ function findOpeningTag(input: string, tagName: string): OpeningTagMatch | null 
   const target = tagName.toLowerCase();
   const len = input.length;
   let i = 0;
+  let foreignDepth = 0;
 
   while (i < len) {
     const lt = input.indexOf('<', i);
     if (lt === -1) return null;
 
-    const skippedTo = skipIgnoredBlock(input, lt, target);
+    const skippedTo = skipIgnoredBlock(input, lt, target, foreignDepth > 0);
     if (skippedTo !== -1) {
       i = skippedTo;
       continue;
@@ -277,6 +306,7 @@ function findOpeningTag(input: string, tagName: string): OpeningTagMatch | null 
       if (afterName >= len) return null;
       if (!isTagDelimiter(input[afterName])) {
         const tagEnd = skipOpeningTag(input, lt);
+        if (tagEnd !== -1 && isForeignTag(input, lt + 1, len) && input[tagEnd - 2] !== '/') foreignDepth++;
         i = tagEnd !== -1 ? tagEnd : afterName;
         continue;
       }
@@ -290,8 +320,16 @@ function findOpeningTag(input: string, tagName: string): OpeningTagMatch | null 
       };
     }
 
+    const closeEnd = advanceForeignClose(input, lt, foreignDepth);
+    if (closeEnd !== -1) {
+      foreignDepth--;
+      i = closeEnd;
+      continue;
+    }
+
     const tagEnd = skipOpeningTag(input, lt);
     if (tagEnd !== -1) {
+      if (isForeignTag(input, lt + 1, len) && input[tagEnd - 2] !== '/') foreignDepth++;
       i = tagEnd;
       continue;
     }
@@ -307,12 +345,13 @@ function findClosingTag(input: string, tagName: string, options: { last?: boolea
   const len = input.length;
   let i = 0;
   let matchIndex = -1;
+  let foreignDepth = 0;
 
   while (i < len) {
     const lt = input.indexOf('<', i);
     if (lt === -1) break;
 
-    const skippedTo = skipIgnoredBlock(input, lt, target);
+    const skippedTo = skipIgnoredBlock(input, lt, target, foreignDepth > 0);
     if (skippedTo !== -1) {
       i = skippedTo;
       continue;
@@ -331,8 +370,16 @@ function findClosingTag(input: string, tagName: string, options: { last?: boolea
       }
     }
 
+    const closeEnd = advanceForeignClose(input, lt, foreignDepth);
+    if (closeEnd !== -1) {
+      foreignDepth--;
+      i = closeEnd;
+      continue;
+    }
+
     const tagEnd = skipOpeningTag(input, lt);
     if (tagEnd !== -1) {
+      if (isForeignTag(input, lt + 1, len) && input[tagEnd - 2] !== '/') foreignDepth++;
       i = tagEnd;
       continue;
     }

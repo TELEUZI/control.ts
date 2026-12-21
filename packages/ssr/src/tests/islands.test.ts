@@ -425,18 +425,24 @@ describe('hydrateIslands (@control.ts/ssr/client)', () => {
 
   it('keeps an island claimed if controller.stop() is called during hydration so subsequent hydrateIslands() will not double-hydrate it', () => {
     let calls = 0;
+    let stopCalls = 0;
     const ctrlRef: { current?: ReturnType<typeof hydrateIslands> } = {};
     const makeStopSelf = () => {
       calls++;
-      ctrlRef.current?.stop();
+      stopCalls++;
+      ctrlRef.current!.stop();
       return button$({ txt: 'Once' });
     };
 
-    const { html } = renderIsland('stop-self', makeStopSelf, { hydrate: 'load' });
+    const { html } = renderIsland('stop-self', () => button$({ txt: 'Once' }), { hydrate: 'interaction' });
     calls = 0;
+    stopCalls = 0;
     document.body.innerHTML = html;
+    const btn = document.querySelector('button') as HTMLButtonElement;
 
     ctrlRef.current = hydrateIslands({ 'stop-self': () => makeStopSelf });
+    btn.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    expect(stopCalls).toBe(1);
     expect(calls).toBe(1);
     expect(ctrlRef.current.hydrated.size).toBe(1);
 
@@ -446,5 +452,80 @@ describe('hydrateIslands (@control.ts/ssr/client)', () => {
 
     ctrlRef.current.destroy();
     secondCtrl.destroy();
+  });
+
+  it('releases claim when an async island loader rejects so a subsequent hydrateIslands() can immediately retry', async () => {
+    const { html } = renderIsland('flaky', () => makeCounter({ initial: 0 }), { hydrate: 'load' });
+    document.body.innerHTML = html;
+    const el = document.querySelector<HTMLElement>('[data-control-island]')!;
+
+    const errors: unknown[] = [];
+    const ctrl1 = hydrateIslands(
+      { flaky: () => Promise.reject(new Error('network-down')) },
+      { onError: (err) => errors.push(err) },
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(errors).toHaveLength(1);
+    expect(ctrl1.hydrated.size).toBe(0);
+
+    // Retry without calling ctrl1.stop()
+    const ctrl2 = hydrateIslands({ flaky: () => makeCounter });
+    expect(ctrl2.hydrated.has(el)).toBe(true);
+    const btn = el.querySelector('button') as HTMLButtonElement;
+    btn.click();
+    expect(btn.textContent).toBe('Count: 1');
+
+    ctrl1.destroy();
+    ctrl2.destroy();
+  });
+
+  it('does not let a stale rejected loader after stop() release another controller claim', async () => {
+    const { html } = renderIsland('race', () => makeCounter({ initial: 0 }), { hydrate: 'load' });
+    document.body.innerHTML = html;
+    const el = document.querySelector<HTMLElement>('[data-control-island]')!;
+
+    let rejectSlow!: (reason: unknown) => void;
+    const errors: unknown[] = [];
+    const ctrl1 = hydrateIslands(
+      {
+        race: () =>
+          new Promise<typeof makeCounter>((_resolve, reject) => {
+            rejectSlow = reject;
+          }),
+      },
+      { onError: (err) => errors.push(err) },
+    );
+
+    ctrl1.stop();
+
+    let calls = 0;
+    const ctrl2 = hydrateIslands({
+      race: () => () => {
+        calls++;
+        return makeCounter({ initial: 0 });
+      },
+    });
+    expect(ctrl2.hydrated.has(el)).toBe(true);
+    expect(calls).toBe(1);
+
+    // Reject ctrl1's stale promise after ctrl2 already hydrated el
+    rejectSlow(new Error('stale-failure'));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(errors).toHaveLength(0);
+
+    // A third hydrateIslands() must NOT double-hydrate el
+    const ctrl3 = hydrateIslands({
+      race: () => () => {
+        calls++;
+        return makeCounter({ initial: 0 });
+      },
+    });
+    expect(ctrl3.hydrated.size).toBe(0);
+    expect(calls).toBe(1);
+
+    ctrl2.destroy();
+    ctrl3.destroy();
   });
 });

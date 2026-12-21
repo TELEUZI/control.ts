@@ -54,7 +54,7 @@ export function restoreDirtySelects(dirtySelects: Map<HTMLSelectElement, DirtySe
   for (const [select, state] of dirtySelects) {
     if (!adopted.has(select)) continue;
     for (const opt of select.options) {
-      const should = state.selectedOptions.has(opt);
+      const should = state.has(opt);
       if (opt.selected !== should) opt.selected = should;
     }
   }

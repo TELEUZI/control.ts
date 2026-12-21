@@ -3,8 +3,9 @@ import type { Control } from '@control.ts/control';
 import {
   type ActiveSsrContext,
   assertSyncBoundaryResult,
+  assertValidBoundaryScope,
+  encodeScopePart,
   getClientSsrContextProvider,
-  isValidBoundaryScope,
   setClientSsrContextProvider,
 } from '../shared/context';
 import type { HydrationMismatch } from '../shared/types';
@@ -55,6 +56,17 @@ export function hydrate<T extends Control | HTMLElement>(
   render: () => T,
   options: HydrateOptions = {},
 ): HydrateResult<T> {
+  return hydrateWithScope(container, render, options);
+}
+
+/** @internal Used by `hydrateIslands()` to apply an already-encoded island scope without double-encoding. */
+export function hydrateWithScope<T extends Control | HTMLElement>(
+  container: HTMLElement,
+  render: () => T,
+  options: HydrateOptions = {},
+  initialScope = '',
+): HydrateResult<T> {
+  if (initialScope) assertValidBoundaryScope(initialScope);
   const doc = options.document ?? document;
   const [markers, duplicateMismatches, dirtySelects, serverTexts] = scanMarkers(doc, container);
 
@@ -65,12 +77,13 @@ export function hydrate<T extends Control | HTMLElement>(
     return { app, hydrated: false, mismatches: [] };
   }
 
-  const stack: BoundaryFrame[] = [{ scope: '', marker: 0, id: 0 }];
+  const stack: BoundaryFrame[] = [{ scope: initialScope, marker: 0, id: 0 }];
   const frame = (): BoundaryFrame => stack[stack.length - 1]!;
+  const scoped = (f: BoundaryFrame, suffix: string | number): string =>
+    f.scope ? `${f.scope}:${suffix}` : String(suffix);
   const nextKey = (): string => {
     const f = frame();
-    const n = f.marker++;
-    return f.scope ? `${f.scope}:${n}` : String(n);
+    return scoped(f, f.marker++);
   };
   const cleanups: Array<() => void> = [];
 
@@ -94,41 +107,40 @@ export function hydrate<T extends Control | HTMLElement>(
   const origCreateComment = doc.createComment;
   const prevProvider = getClientSsrContextProvider();
 
-  const session: HydrationSession = {
+  const session: HydrationSession = [
     doc,
     markers,
-    adopted: new Set<Node>(),
-    attached: new Set<Node>(),
+    new Set<Node>(),
+    new Set<Node>(),
     serverTexts,
     dirtySelects,
-    parentStates: new WeakMap(),
-    textOffsets: new WeakMap(),
-    pendingTexts: new Map(),
-    mismatches: [...duplicateMismatches],
+    new WeakMap(),
+    new WeakMap(),
+    new Map(),
+    [...duplicateMismatches],
     defineTemp,
     frame,
     nextKey,
-    place: (parent, child, ref) =>
+    (parent, child, ref) =>
       ref !== null && ref.parentNode === parent ? origInsert.call(parent, child, ref) : origAppend.call(parent, child),
-  };
-  const { adopted } = session;
+  ];
+  const adopted = session[2];
 
   const textReconciler = createTextReconciler(session);
+  const [, , reconcileTrailingText] = textReconciler;
   const tryAdoptElement = createElementAdopter(session, textReconciler);
 
   const context: ActiveSsrContext = {
     isServer: false,
     createId(prefix = 'c'): string {
       const f = frame();
-      const n = f.id++;
-      return f.scope ? `${f.scope}:${prefix}-${n}` : `${prefix}-${n}`;
+      return scoped(f, `${prefix}-${f.id++}`);
     },
     runInBoundary<R>(scope: string, fn: () => R): R {
-      if (typeof scope !== 'string' || !isValidBoundaryScope(scope)) {
-        throw new RangeError(`Invalid hydration boundary scope: ${JSON.stringify(scope)}`);
-      }
+      assertValidBoundaryScope(scope);
       const parent = frame();
-      stack.push({ scope: parent.scope ? `${parent.scope}/${scope}` : scope, marker: 0, id: 0 });
+      const part = encodeScopePart(scope);
+      stack.push({ scope: parent.scope ? `${parent.scope}/${part}` : part, marker: 0, id: 0 });
       try {
         return assertSyncBoundaryResult(fn());
       } finally {
@@ -173,7 +185,7 @@ export function hydrate<T extends Control | HTMLElement>(
 
     app = render();
 
-    textReconciler[2]();
+    reconcileTrailingText();
     collectUnadoptedMismatches(app, session);
   } finally {
     for (let i = cleanups.length - 1; i >= 0; i--) cleanups[i]!();

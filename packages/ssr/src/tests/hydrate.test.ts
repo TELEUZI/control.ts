@@ -2017,6 +2017,485 @@ describe('hydrate (@control.ts/ssr/client)', () => {
     expect(agreeLog).toEqual(['link', 'cb-click', 'cb-change']);
     expect(serverAgree.checked).toBe(true);
   });
+
+  it('never triggers native form submit on replay and distinguishes invalid clicks from independent requestSubmit()', () => {
+    const runScriptTag = (tag: string): void => {
+      const tpl = document.createElement('template');
+      tpl.innerHTML = tag;
+      const script = tpl.content.querySelector('script');
+      if (script?.textContent) (0, eval)(script.textContent);
+    };
+
+    const buildForm = () => {
+      const form = document.createElement('form');
+      const field = input({ type: 'text', required: true });
+      const btn = document.createElement('button');
+      btn.type = 'submit';
+      btn.textContent = 'Submit';
+      const altBtn = document.createElement('button');
+      altBtn.type = 'submit';
+      altBtn.textContent = 'Alt';
+      form.append(field, btn, altBtn);
+      return form;
+    };
+
+    // 1. Invalid form click -> fill input -> replay click -> 0 submissions
+    resetEventReplay();
+    runScriptTag(renderEventReplayScript(['click', 'submit']));
+    const c1 = createContainer(renderToString(buildForm, { hydrate: true }).html);
+    const f1 = c1.querySelector('form')!;
+    const i1 = c1.querySelector('input')!;
+    const b1 = c1.querySelectorAll('button')[0]!;
+    f1.checkValidity = () => i1.value.length > 0;
+    b1.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    i1.value = 'filled';
+
+    let submits1 = 0;
+    let clicks1 = 0;
+    hydrate(
+      c1,
+      () => {
+        const form = buildForm();
+        form.addEventListener('submit', (e) => {
+          e.preventDefault();
+          submits1++;
+        });
+        form.querySelectorAll('button')[0]!.addEventListener('click', () => clicks1++);
+        return form;
+      },
+      { replayEvents: replayQueuedEvents },
+    );
+    expect(clicks1).toBe(1);
+    expect(submits1).toBe(0);
+
+    // 2. Invalid click + independent submit, replayed click calls preventDefault() -> 1 submission
+    resetEventReplay();
+    runScriptTag(renderEventReplayScript(['click', 'submit']));
+    const c2 = createContainer(renderToString(buildForm, { hydrate: true }).html);
+    const f2 = c2.querySelector('form')!;
+    const i2 = c2.querySelector('input')!;
+    const b2 = c2.querySelectorAll('button')[0]!;
+    f2.checkValidity = () => i2.value.length > 0;
+    b2.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    i2.value = 'filled';
+    f2.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: b2 }));
+
+    let submits2 = 0;
+    hydrate(
+      c2,
+      () => {
+        const form = buildForm();
+        form.addEventListener('submit', (e) => {
+          e.preventDefault();
+          submits2++;
+        });
+        form.querySelectorAll('button')[0]!.addEventListener('click', (e) => e.preventDefault());
+        return form;
+      },
+      { replayEvents: replayQueuedEvents },
+    );
+    expect(submits2).toBe(1);
+
+    // 3. Valid click + submit -> 1 submission (0 when replayed click calls preventDefault())
+    resetEventReplay();
+    runScriptTag(renderEventReplayScript(['click', 'submit']));
+    const c3 = createContainer(renderToString(buildForm, { hydrate: true }).html);
+    const f3 = c3.querySelector('form')!;
+    const i3 = c3.querySelector('input')!;
+    const b3 = c3.querySelectorAll('button')[0]!;
+    i3.value = 'ok';
+    f3.checkValidity = () => true;
+    b3.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+
+    let submits3 = 0;
+    hydrate(
+      c3,
+      () => {
+        const form = buildForm();
+        form.addEventListener('submit', (e) => {
+          e.preventDefault();
+          submits3++;
+        });
+        return form;
+      },
+      { replayEvents: replayQueuedEvents },
+    );
+    expect(submits3).toBe(1);
+
+    resetEventReplay();
+    runScriptTag(renderEventReplayScript(['click', 'submit']));
+    const c3b = createContainer(renderToString(buildForm, { hydrate: true }).html);
+    const f3b = c3b.querySelector('form')!;
+    const i3b = c3b.querySelector('input')!;
+    const b3b = c3b.querySelectorAll('button')[0]!;
+    i3b.value = 'ok';
+    f3b.checkValidity = () => true;
+    b3b.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+
+    let submits3b = 0;
+    hydrate(
+      c3b,
+      () => {
+        const form = buildForm();
+        form.addEventListener('submit', (e) => {
+          e.preventDefault();
+          submits3b++;
+        });
+        form.querySelectorAll('button')[0]!.addEventListener('click', (e) => e.preventDefault());
+        return form;
+      },
+      { replayEvents: replayQueuedEvents },
+    );
+    expect(submits3b).toBe(0);
+
+    // 4. Valid click + independent requestSubmit() -> 2 submissions
+    resetEventReplay();
+    runScriptTag(renderEventReplayScript(['click', 'submit']));
+    const c4 = createContainer(renderToString(buildForm, { hydrate: true }).html);
+    const f4 = c4.querySelector('form')!;
+    const i4 = c4.querySelector('input')!;
+    const b4 = c4.querySelectorAll('button')[0]!;
+    const alt4 = c4.querySelectorAll('button')[1]!;
+    i4.value = 'ok';
+    f4.checkValidity = () => true;
+    b4.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    f4.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: alt4 }));
+
+    let submits4 = 0;
+    hydrate(
+      c4,
+      () => {
+        const form = buildForm();
+        form.addEventListener('submit', (e) => {
+          e.preventDefault();
+          submits4++;
+        });
+        return form;
+      },
+      { replayEvents: replayQueuedEvents },
+    );
+    expect(submits4).toBe(2);
+  });
+
+  it('preserves user input and focus for text-first insertBefore and preserves existing reused Text nodes', () => {
+    const build = () => {
+      const root = document.createElement('div');
+      const field = input({ value: 'seed' });
+      const text = document.createTextNode('units');
+      root.appendChild(text);
+      root.insertBefore(field, text);
+      return root;
+    };
+
+    const { html } = renderToString(build, { hydrate: true });
+    const container = createContainer(html);
+    const serverInput = container.querySelector('input') as HTMLInputElement;
+    serverInput.value = 'typed';
+    serverInput.focus();
+
+    const result = hydrate(container, build);
+    expect(result.hydrated).toBe(true);
+    expect(result.mismatches).toEqual([]);
+    expect(container.querySelector('input')).toBe(serverInput);
+    expect(serverInput.value).toBe('typed');
+    expect(document.activeElement).toBe(serverInput);
+    expect(result.app.textContent).toBe('units');
+
+    // Reusing an existing server Text node preserves its content without mismatch
+    const reuseBuild = () => {
+      const p = document.createElement('p');
+      p.appendChild(p.firstChild ?? document.createTextNode('Hi'));
+      return p;
+    };
+    const reuseContainer = createContainer(renderToString(reuseBuild, { hydrate: true }).html);
+    const reuseRes = hydrate(reuseContainer, reuseBuild);
+    expect(reuseRes.hydrated).toBe(true);
+    expect(reuseRes.mismatches).toEqual([]);
+    expect(reuseContainer.innerHTML).toBe('<p>Hi</p>');
+  });
+
+  it('produces distinct IDs for colliding nested hydrationBoundary segments', () => {
+    const buildA = () =>
+      hydrationBoundary('a/b', () => hydrationBoundary('c', () => div({ id: createId('el'), txt: 'A' })));
+    const buildB = () =>
+      hydrationBoundary('a', () => hydrationBoundary('b/c', () => div({ id: createId('el'), txt: 'B' })));
+
+    const htmlA = renderToString(buildA, { hydrate: true }).html;
+    const htmlB = renderToString(buildB, { hydrate: true }).html;
+    const cA = createContainer(htmlA);
+    const cB = createContainer(htmlB);
+    const idA = cA.firstElementChild!.id;
+    const idB = cB.firstElementChild!.id;
+    expect(idA).not.toBe(idB);
+
+    const resA = hydrate(cA, buildA);
+    const resB = hydrate(cB, buildB);
+    expect(resA.hydrated).toBe(true);
+    expect(resB.hydrated).toBe(true);
+    expect(resA.mismatches).toEqual([]);
+    expect(resB.mismatches).toEqual([]);
+  });
+
+  it('handles manual checkbox clicks, capture stopPropagation, prevented multi-clicks, label preventDefault, and invalid label-submit', () => {
+    const runScriptTag = (tag: string): void => {
+      const tpl = document.createElement('template');
+      tpl.innerHTML = tag;
+      const script = tpl.content.querySelector('script');
+      if (script?.textContent) (0, eval)(script.textContent);
+    };
+
+    // (a) 2 manual checkbox clicks without __ck see [true, false]
+    resetEventReplay();
+    (window as unknown as { __CONTROL_EVENT_REPLAY__: unknown }).__CONTROL_EVENT_REPLAY__ = {
+      queue: [] as Array<{ type: string; target: Node }>,
+      paused: false,
+      stop() {},
+    };
+    const cManual = createContainer(renderToString(() => input({ type: 'checkbox' }), { hydrate: true }).html);
+    const cbManual = cManual.querySelector('input') as HTMLInputElement;
+    cbManual.checked = false;
+    const rq = (window as unknown as { __CONTROL_EVENT_REPLAY__: { queue: Array<{ type: string; target: Node }> } })
+      .__CONTROL_EVENT_REPLAY__.queue;
+    rq.push({ type: 'click', target: cbManual }, { type: 'click', target: cbManual });
+
+    const seenManual: boolean[] = [];
+    hydrate(
+      cManual,
+      () => {
+        const el = input({ type: 'checkbox' });
+        el.addEventListener('click', () => seenManual.push(el.checked));
+        return el;
+      },
+      { replayEvents: replayQueuedEvents },
+    );
+    expect(seenManual).toEqual([true, false]);
+    expect(cbManual.checked).toBe(false);
+
+    // (b) Capture-phase stopPropagation() on invalid form click still produces 0 submits
+    resetEventReplay();
+    runScriptTag(renderEventReplayScript(['click', 'submit']));
+    const formBuild = () => {
+      const form = document.createElement('form');
+      const field = input({ type: 'text', required: true });
+      const btn = document.createElement('button');
+      btn.type = 'submit';
+      btn.textContent = 'Go';
+      form.append(field, btn);
+      return form;
+    };
+    const cStop = createContainer(renderToString(formBuild, { hydrate: true }).html);
+    const fStop = cStop.querySelector('form')!;
+    const iStop = cStop.querySelector('input')!;
+    const bStop = cStop.querySelector('button')!;
+    fStop.checkValidity = () => iStop.value.length > 0;
+    bStop.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    iStop.value = 'filled';
+
+    let submitsStop = 0;
+    hydrate(
+      cStop,
+      () => {
+        const form = formBuild();
+        form.addEventListener('click', (e) => e.stopPropagation(), true);
+        form.addEventListener('submit', (e) => {
+          e.preventDefault();
+          submitsStop++;
+        });
+        return form;
+      },
+      { replayEvents: replayQueuedEvents },
+    );
+    expect(submitsStop).toBe(0);
+
+    // (c) 2 consecutive checkbox clicks where every click calls preventDefault() end with cb.checked === false
+    resetEventReplay();
+    runScriptTag(renderEventReplayScript(['click', 'input', 'change']));
+    const cPrev2 = createContainer(renderToString(() => input({ type: 'checkbox' }), { hydrate: true }).html);
+    const cbPrev2 = cPrev2.querySelector('input') as HTMLInputElement;
+    cbPrev2.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    cbPrev2.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    expect(cbPrev2.checked).toBe(false);
+
+    const seenPrev2: boolean[] = [];
+    hydrate(
+      cPrev2,
+      () => {
+        const el = input({ type: 'checkbox' });
+        el.addEventListener('click', (e) => {
+          e.preventDefault();
+          seenPrev2.push(el.checked);
+        });
+        return el;
+      },
+      { replayEvents: replayQueuedEvents },
+    );
+    expect(seenPrev2).toEqual([true, true]);
+    expect(cbPrev2.checked).toBe(false);
+
+    // (d) <label for="cb"> click where label listener calls preventDefault() ends with cb.checked === false
+    resetEventReplay();
+    runScriptTag(renderEventReplayScript(['click', 'input', 'change']));
+    const lblBuild = () =>
+      div({}, label({ htmlFor: 'lbl-cb', txt: 'Opt-in' }), input({ id: 'lbl-cb', type: 'checkbox' }));
+    const cLbl = createContainer(renderToString(lblBuild, { hydrate: true }).html);
+    const lLbl = cLbl.querySelector('label') as HTMLLabelElement;
+    const cbLbl = cLbl.querySelector('input') as HTMLInputElement;
+    lLbl.click();
+    expect(cbLbl.checked).toBe(true);
+
+    let cbClicks = 0;
+    hydrate(
+      cLbl,
+      () => {
+        const el = lblBuild();
+        el.querySelector('label')!.addEventListener('click', (e) => e.preventDefault());
+        el.querySelector('input')!.addEventListener('click', () => cbClicks++);
+        return el;
+      },
+      { replayEvents: replayQueuedEvents },
+    );
+    expect(cbClicks).toBe(0);
+    expect(cbLbl.checked).toBe(false);
+
+    // (e) <label for="go"> on invalid form + independent submit when label click calls preventDefault() -> 1 submit
+    resetEventReplay();
+    runScriptTag(renderEventReplayScript(['click', 'submit']));
+    const lblSubmitBuild = () => {
+      const form = document.createElement('form');
+      const field = input({ type: 'text', required: true });
+      const btn = document.createElement('button');
+      btn.id = 'go';
+      btn.type = 'submit';
+      btn.textContent = 'Go';
+      const lbl = label({ htmlFor: 'go', txt: 'Submit' });
+      form.append(field, btn, lbl);
+      return form;
+    };
+    const cLblSub = createContainer(renderToString(lblSubmitBuild, { hydrate: true }).html);
+    const fLblSub = cLblSub.querySelector('form')!;
+    const iLblSub = cLblSub.querySelector('input')!;
+    const bLblSub = cLblSub.querySelector('button')!;
+    const lLblSub = cLblSub.querySelector('label')!;
+    fLblSub.checkValidity = () => iLblSub.value.length > 0;
+    lLblSub.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    iLblSub.value = 'ok';
+    fLblSub.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: bLblSub }));
+
+    let lblSubmits = 0;
+    hydrate(
+      cLblSub,
+      () => {
+        const form = lblSubmitBuild();
+        form.querySelector('label')!.addEventListener('click', (e) => e.preventDefault());
+        form.addEventListener('submit', (e) => {
+          e.preventDefault();
+          lblSubmits++;
+        });
+        return form;
+      },
+      { replayEvents: replayQueuedEvents },
+    );
+    expect(lblSubmits).toBe(1);
+  });
+
+  it('catches non-order refChild insertBefore, reconciles multi-text runs around insertBefore, and flags out-of-order self-candidate Text', () => {
+    // 1. div.insertBefore(span, div.firstChild) against <div>Hello<span></span></div> -> unexpected-child
+    const helloSpanHtml = renderToString(
+      () => {
+        const d = div({});
+        d.append('Hello', span$({}).node);
+        return d;
+      },
+      { hydrate: true },
+    ).html;
+    const c1 = createContainer(helloSpanHtml);
+    const r1 = hydrate(c1, () => {
+      const d = div({});
+      const s = span$({}).node;
+      d.append('Hello', s);
+      d.insertBefore(s, d.firstChild);
+      return d;
+    });
+    expect(r1.hydrated).toBe(false);
+    expect(r1.mismatches.some((m) => m.kind === 'unexpected-child')).toBe(true);
+
+    // 2a. Multi-text run before insertBefore: appendChild(t1('Hello ')); appendChild(t2('World')); insertBefore(span, t1);
+    const spanTextBuild = () => {
+      const d = document.createElement('div');
+      const s = document.createElement('span');
+      const t1 = document.createTextNode('Hello ');
+      const t2 = document.createTextNode('World');
+      d.appendChild(t1);
+      d.appendChild(t2);
+      d.insertBefore(s, t1);
+      return d;
+    };
+    const c2a = createContainer(renderToString(spanTextBuild, { hydrate: true }).html);
+    const serverSpanA = c2a.querySelector('span');
+    const r2a = hydrate(c2a, spanTextBuild);
+    expect(r2a.hydrated).toBe(true);
+    expect(r2a.mismatches).toEqual([]);
+    expect(c2a.querySelector('span')).toBe(serverSpanA);
+    expect(c2a.textContent).toBe('Hello World');
+
+    // 2b. Interleaved text after insertBefore: appendChild(t1('Hello ')); insertBefore(span, t1); appendChild(t2('World'));
+    const interleavedBuild = () => {
+      const d = document.createElement('div');
+      const s = document.createElement('span');
+      const t1 = document.createTextNode('Hello ');
+      const t2 = document.createTextNode('World');
+      d.appendChild(t1);
+      d.insertBefore(s, t1);
+      d.appendChild(t2);
+      return d;
+    };
+    const c2b = createContainer(renderToString(interleavedBuild, { hydrate: true }).html);
+    const serverSpanB = c2b.querySelector('span');
+    const r2b = hydrate(c2b, interleavedBuild);
+    expect(r2b.hydrated).toBe(true);
+    expect(r2b.mismatches).toEqual([]);
+    expect(c2b.querySelector('span')).toBe(serverSpanB);
+    expect(c2b.textContent).toBe('Hello World');
+
+    // 3. Out-of-order self-candidate Text: div.insertBefore(div.lastChild, span) against <div><span></span>Hi</div>
+    const spanHiHtml = renderToString(
+      () => {
+        const d = div({});
+        d.append(span$({}).node, 'Hi');
+        return d;
+      },
+      { hydrate: true },
+    ).html;
+    const c3 = createContainer(spanHiHtml);
+    const r3 = hydrate(c3, () => {
+      const d = div({});
+      const s = span$({}).node;
+      if (d.lastChild) d.insertBefore(d.lastChild, s);
+      d.append(s);
+      return d;
+    });
+    expect(r3.hydrated).toBe(false);
+    expect(r3.mismatches.some((m) => m.kind === 'unexpected-child')).toBe(true);
+  });
+
+  it('encodes top-level hydrationBoundary scopes without colliding with nested boundaries or islands', () => {
+    const htmlAB = renderToString(() => hydrationBoundary('a/b', () => div({ id: createId('x') })), {
+      hydrate: true,
+    }).html;
+    const htmlA_B = renderToString(
+      () => hydrationBoundary('a', () => hydrationBoundary('b', () => div({ id: createId('x') }))),
+      { hydrate: true },
+    ).html;
+    const idAB = /id="([^"]+)"/.exec(htmlAB)?.[1];
+    const idA_B = /id="([^"]+)"/.exec(htmlA_B)?.[1];
+    expect(idAB).not.toBe(idA_B);
+
+    const userIslandLike = renderToString(() => hydrationBoundary('i:Card:a:0', () => div({ id: createId('x') })), {
+      hydrate: true,
+    }).html;
+    expect(userIslandLike).not.toContain('data-ch="i:Card:a:0:0"');
+    expect(userIslandLike).toContain('data-ch="i%3ACard%3Aa%3A0:0"');
+  });
 });
 
 describe('readSsrData (@control.ts/ssr/client)', () => {

@@ -10,46 +10,39 @@ export interface BoundaryFrame {
   id: number;
 }
 
-export interface DirtySelectState {
-  selectedOptions: Set<HTMLOptionElement>;
-}
+export type DirtySelectState = Set<HTMLOptionElement>;
 
-/** Doubly-linked adopted child entry: `[prev, next]`. */
-export type OrderLink = [Node | null, Node | null];
+export type OrderLink = [prev: Node | null, next: Node | null];
 
-export interface ParentState {
-  id: string;
-  boundary: string | undefined;
-  nextChild: ChildNode | null;
-  order: Map<Node, OrderLink>;
-  orderTail: Node | null;
-}
-
-export interface PendingText {
-  id: string;
-  boundary: string | undefined;
-}
+export type ParentState = [
+  id: string,
+  boundary: string | undefined,
+  nextChild: ChildNode | null,
+  order: Map<Node, OrderLink>,
+  orderHead: Node | null,
+  orderTail: Node | null,
+];
 
 export type DefineTemp = (obj: object, prop: string, descriptor: PropertyDescriptor) => void;
 
 export type PlaceNode = (parent: Node, child: Node, ref: Node | null) => Node;
 
-export interface HydrationSession {
-  doc: Document;
-  markers: Map<string, Node>;
-  adopted: Set<Node>;
-  attached: Set<Node>;
-  serverTexts: WeakSet<Text>;
-  dirtySelects: Map<HTMLSelectElement, DirtySelectState>;
-  parentStates: WeakMap<Element, ParentState>;
-  textOffsets: WeakMap<Text, number>;
-  pendingTexts: Map<Text, PendingText>;
-  mismatches: HydrationMismatch[];
-  defineTemp: DefineTemp;
-  frame: () => BoundaryFrame;
-  nextKey: () => string;
-  place: PlaceNode;
-}
+export type HydrationSession = [
+  doc: Document,
+  markers: Map<string, Node>,
+  adopted: Set<Node>,
+  attached: Set<Node>,
+  serverTexts: WeakSet<Text>,
+  dirtySelects: Map<HTMLSelectElement, DirtySelectState>,
+  parentStates: WeakMap<Element, ParentState>,
+  textOffsets: WeakMap<Text, number>,
+  pendingTexts: Map<Text, ParentState>,
+  mismatches: HydrationMismatch[],
+  defineTemp: DefineTemp,
+  frame: () => BoundaryFrame,
+  nextKey: () => string,
+  place: PlaceNode,
+];
 
 export function boundaryOf(key: string): string | undefined {
   const idx = key.lastIndexOf(':');
@@ -77,4 +70,16 @@ export function pushMismatch(
 
 export function destroyIfControl(app: unknown): void {
   if (isControl(app) && typeof app.destroy === 'function') app.destroy();
+}
+
+export function isFollowing(a: Node, b: Node): boolean {
+  return a.nextSibling === b || (a.compareDocumentPosition(b) & 4) !== 0;
+}
+
+export function findMissingText(list: HydrationMismatch[], node: Node): number {
+  return list.findIndex((m) => m.kind === 'text' && m.node === node && m.actual === '');
+}
+
+export function isChComment(node: Node): node is Comment {
+  return node.nodeType === 8 && (node as Comment).data.startsWith('ch:');
 }

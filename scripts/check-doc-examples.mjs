@@ -90,6 +90,8 @@ try {
         '@control.ts/signals/*': [relFromTmp('packages/signals/dist/*.d.ts')],
         '@control.ts/router': [relFromTmp('packages/router/dist/index.d.ts')],
         '@control.ts/router/*': [relFromTmp('packages/router/dist/*.d.ts')],
+        '@control.ts/ssr': [relFromTmp('packages/ssr/dist/index.d.ts')],
+        '@control.ts/ssr/*': [relFromTmp('packages/ssr/dist/*.d.ts')],
       },
     },
     include: ['./*.ts', './ambient.d.ts'],

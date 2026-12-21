@@ -1,5 +1,6 @@
 import { type Control, isControl } from '@control.ts/control';
 
+import { encodeScopePart } from '../shared/context';
 import { escapeAttr, isValidTagName } from '../shared/escape';
 import type { RenderContext, RenderIslandOptions, RenderToStringOptions, RenderToStringResult } from '../shared/types';
 import { getActiveSsrDocument, runWithSsrDocument, runWithSsrDocumentAsync } from './ambient-dom';
@@ -55,15 +56,16 @@ function destroyIfControl(result: Renderable | undefined, shouldDestroy: boolean
 }
 
 function resolveIslandScope(name: string, instanceId: string | undefined, context: RenderContext | undefined): string {
+  const safeName = encodeScopePart(name);
   if (instanceId !== undefined) {
     if (typeof instanceId !== 'string' || !isValidBoundaryScope(instanceId)) {
       throw new RangeError(`Invalid island instanceId: ${JSON.stringify(instanceId)}`);
     }
-    return `i:${name}:x:${instanceId}`;
+    return `i:${safeName}:x:${encodeScopePart(instanceId)}`;
   }
   const source = context ?? getActiveSsrDocument();
   const index = source ? source.nextIslandInstance(name) : 0;
-  return `i:${name}:a:${index}`;
+  return `i:${safeName}:a:${index}`;
 }
 
 /**
@@ -153,10 +155,14 @@ export function renderIsland(
     let result: Renderable | undefined;
     let hasError = false;
     try {
-      const innerHtml = doc.runInBoundary(scope, () => {
-        result = render();
-        return serializeRenderable(result);
-      });
+      const innerHtml = doc.runInBoundary(
+        scope,
+        () => {
+          result = render();
+          return serializeRenderable(result);
+        },
+        true,
+      );
 
       const attrs: string[] = [
         `data-control-island="${escapeAttr(name)}"`,

@@ -1,4 +1,9 @@
-import { assertSyncBoundaryResult, isValidBoundaryScope } from '../shared/context';
+import {
+  assertSyncBoundaryResult,
+  assertValidBoundaryScope,
+  encodeScopePart,
+  isValidBoundaryScope,
+} from '../shared/context';
 import {
   escapeAttr,
   escapeComment,
@@ -1462,12 +1467,11 @@ class _SsrDocument extends _SsrNode {
     return frame.scope ? `${frame.scope}:${prefix}-${id}` : `${prefix}-${id}`;
   }
 
-  public runInBoundary<T>(scope: string, render: () => T): T {
-    if (typeof scope !== 'string' || !isValidBoundaryScope(scope)) {
-      throw new RangeError(`Invalid hydration boundary scope: ${JSON.stringify(scope)}`);
-    }
+  public runInBoundary<T>(scope: string, render: () => T, raw = false): T {
+    assertValidBoundaryScope(scope);
+    const part = raw ? scope : encodeScopePart(scope);
     const parent = this.activeFrame;
-    const fullScope = parent.scope ? `${parent.scope}/${scope}` : scope;
+    const fullScope = parent.scope ? `${parent.scope}/${part}` : part;
     this.boundaryStack.push({ scope: fullScope, markerCounter: 0, idCounter: 0 });
     try {
       return assertSyncBoundaryResult(render());

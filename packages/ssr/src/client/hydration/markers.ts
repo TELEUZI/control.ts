@@ -1,5 +1,5 @@
 import type { HydrationMismatch } from '../../shared/types';
-import { type DirtySelectState, HTML_NS, markerName, pushMismatch } from './session';
+import { type DirtySelectState, HTML_NS, isChComment, markerName, pushMismatch } from './session';
 
 export type ScanResult = [
   markers: Map<string, Node>,
@@ -8,9 +8,8 @@ export type ScanResult = [
   serverTexts: WeakSet<Text>,
 ];
 
-function isSelectDirty(select: HTMLSelectElement): boolean {
+function getDirtySelect(select: HTMLSelectElement): DirtySelectState | null {
   const opts = Array.from(select.options);
-  if (select.multiple) return opts.some((o) => o.selected !== o.defaultSelected);
   let last: HTMLOptionElement | undefined;
   let first: HTMLOptionElement | undefined;
   for (const o of opts) {
@@ -19,7 +18,9 @@ function isSelectDirty(select: HTMLSelectElement): boolean {
     if (!first && !o.disabled && !(p?.localName === 'optgroup' && (p as HTMLOptGroupElement).disabled)) first = o;
   }
   const expected = last ?? (select.size <= 1 ? first : undefined);
-  return opts.some((o) => o.selected !== (o === expected));
+  return opts.some((o) => o.selected !== (select.multiple ? o.defaultSelected : o === expected))
+    ? new Set(opts.filter((o) => o.selected))
+    : null;
 }
 
 /**
@@ -49,14 +50,14 @@ export function scanMarkers(doc: Document, container: HTMLElement): ScanResult {
       const el = scanned as Element;
       const ch = el.getAttribute('data-ch');
       if (ch !== null) record(ch, el);
-      if (el.localName === 'select' && el.namespaceURI === HTML_NS && isSelectDirty(el as HTMLSelectElement)) {
-        const selectedOptions = new Set(Array.from((el as HTMLSelectElement).options).filter((o) => o.selected));
-        dirtySelects.set(el as HTMLSelectElement, { selectedOptions });
+      if (el.localName === 'select' && el.namespaceURI === HTML_NS) {
+        const dirty = getDirtySelect(el as HTMLSelectElement);
+        if (dirty) dirtySelects.set(el as HTMLSelectElement, dirty);
       }
     } else if (scanned.nodeType === 3) {
       serverTexts.add(scanned as Text);
-    } else if ((scanned as Comment).data.startsWith('ch:')) {
-      record((scanned as Comment).data.slice(3), scanned);
+    } else if (isChComment(scanned)) {
+      record(scanned.data.slice(3), scanned);
     }
   }
 

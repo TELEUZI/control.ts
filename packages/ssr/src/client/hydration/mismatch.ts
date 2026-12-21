@@ -30,7 +30,7 @@ export class HydrationMismatchError extends Error {
 
 export function collectUnadoptedMismatches(app: Control | HTMLElement, session: HydrationSession): void {
   const rootNode = isControl(app) ? app.node : app;
-  const { markers, adopted, attached, mismatches } = session;
+  const [, markers, adopted, attached, , , , , , mismatches] = session;
   for (const [key, node] of markers) {
     if (!adopted.has(node) || (node !== rootNode && (!attached.has(node) || !rootNode.contains(node)))) {
       pushMismatch(mismatches, 'unadopted-node', key, markerName(node));
@@ -65,7 +65,7 @@ export function finalizeHydration<T extends Control | HTMLElement>(
   render: () => T,
   replayOptions: ReplayQueuedEventsOptions,
 ): HydrateResult<T> {
-  const { adopted, dirtySelects, mismatches } = session;
+  const [, , adopted, , , dirtySelects, , , , mismatches] = session;
   const hasStructural = mismatches.some((m) => m.kind !== 'text');
 
   if (!hasStructural) {

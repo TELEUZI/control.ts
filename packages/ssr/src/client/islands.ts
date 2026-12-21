@@ -1,8 +1,7 @@
 import type { Control } from '@control.ts/control';
 
-import { hydrationBoundary } from '../shared/context';
 import type { DataSerializer, IslandTrigger } from '../shared/types';
-import { hydrate, type HydrateOptions } from './hydrate';
+import { type HydrateOptions, hydrateWithScope } from './hydrate';
 import { destroyIfControl } from './hydration/session';
 
 export type IslandRenderer = (props: unknown) => Control | HTMLElement;
@@ -63,11 +62,16 @@ export function hydrateIslands(
     const props =
       rawProps === null ? undefined : options.serializer ? options.serializer.parse(rawProps) : JSON.parse(rawProps);
     const scope = el.getAttribute('data-island-scope') ?? `i:${name}`;
-    const result = hydrate(el, () => hydrationBoundary(scope, () => renderer(props)), {
-      ...options,
-      document: options.document ?? el.ownerDocument,
-      stopEventReplay: false,
-    });
+    const result = hydrateWithScope(
+      el,
+      () => renderer(props),
+      {
+        ...options,
+        document: options.document ?? el.ownerDocument,
+        stopEventReplay: false,
+      },
+      scope,
+    );
     if (destroyed) {
       claimedIslands.delete(el);
       destroyIfControl(result.app);
@@ -77,7 +81,8 @@ export function hydrateIslands(
     hydrated.set(el, result.app);
   };
 
-  const reportError = (error: unknown, el: HTMLElement, name: string): void => {
+  const fail = (error: unknown, el: HTMLElement, name: string): void => {
+    if (claimed.delete(el) && !hydrated.has(el)) claimedIslands.delete(el);
     if (options.onError) options.onError(error, el, name);
     else console.error(error);
   };
@@ -102,7 +107,7 @@ export function hydrateIslands(
       try {
         loaded = loader();
       } catch (error) {
-        reportError(error, el, name);
+        fail(error, el, name);
         return;
       }
 
@@ -113,7 +118,7 @@ export function hydrateIslands(
         try {
           hydrateElement(el, name, loaded);
         } catch (error) {
-          reportError(error, el, name);
+          fail(error, el, name);
         }
         return;
       }
@@ -128,11 +133,12 @@ export function hydrateIslands(
             }
             hydrateElement(el, name, renderer);
           } catch (error) {
-            reportError(error, el, name);
+            fail(error, el, name);
           }
         },
         (error: unknown) => {
-          reportError(error, el, name);
+          if (stopped || destroyed) return;
+          fail(error, el, name);
         },
       );
     };
@@ -201,7 +207,10 @@ export function hydrateIslands(
     for (const cleanup of cleanups) cleanup();
     cleanups.length = 0;
     for (const el of claimed) {
-      if (!hydrated.has(el)) claimedIslands.delete(el);
+      if (!hydrated.has(el)) {
+        claimed.delete(el);
+        claimedIslands.delete(el);
+      }
     }
   };
 
