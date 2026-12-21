@@ -31,6 +31,7 @@
     "@types/node": "^22.7.4",
     "@vitest/coverage-v8": "^4.1.8",
     "eslint": "^10.4.1",
+    "jsdom": "^29.1.1",
     "typescript": "^6.0.3",
     "vite": "^8.1.7",
     "vitest": "^4.1.8"
@@ -45,6 +46,11 @@
       "types": "./dist/server.d.ts",
       "require": "./dist/server.js",
       "import": "./dist/server.mjs"
+    },
+    "./client": {
+      "types": "./dist/client.d.ts",
+      "require": "./dist/client.js",
+      "import": "./dist/client.mjs"
     }
   },
   "main": "./dist/index.js",

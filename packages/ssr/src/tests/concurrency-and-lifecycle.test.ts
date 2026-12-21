@@ -3,7 +3,7 @@ import { $, $$, div$, effect, li$, syncKeyedList, ul$ } from '@control.ts/signal
 import { describe, expect, it } from 'vitest';
 
 import { createId, hydrationBoundary } from '../index';
-import { renderToString, renderToStringAsync, SsrDocument } from '../server';
+import { createRenderContext, renderIsland, renderToString, renderToStringAsync, SsrDocument } from '../server';
 
 describe('Concurrency isolation & lifecycle teardown', () => {
   it('isolates 50 interleaved async renders via AsyncLocalStorage', async () => {
@@ -31,9 +31,9 @@ describe('Concurrency isolation & lifecycle teardown', () => {
       expect(html).toContain(`data-request="${index}"`);
       expect(html).toContain(`class="before-${index}"`);
       expect(html).toContain('>req-0<');
-      expect(html).toContain(`data-inner="p:${index}:item-0"`);
+      expect(html).toContain(`data-inner="p%3A${index}:item-0"`);
       expect(html).toContain(`>req-${index}-req-1<`);
-      expect(html).toContain(`data-ch="p:${index}:0"`);
+      expect(html).toContain(`data-ch="p%3A${index}:0"`);
     }
   });
 
@@ -135,5 +135,64 @@ describe('Concurrency isolation & lifecycle teardown', () => {
         return div({});
       }),
     ).toThrow(TypeError);
+  });
+
+  it('renders and destroys cross-module Control-like objects branded with Symbol.for(control.ts/Control)', () => {
+    let destroyed = 0;
+    let unsubscribed = 0;
+
+    const { html } = renderToString(() => {
+      const node = div({ className: 'cjs-box', txt: 'cross-module' });
+      const controlLike = {
+        [Symbol.for('control.ts/Control')]: true,
+        node,
+        destroy() {
+          destroyed++;
+          controlLike.unsubscribeAll();
+        },
+        unsubscribeAll() {
+          unsubscribed++;
+        },
+      };
+      return controlLike as unknown as HTMLElement;
+    });
+
+    expect(html).toBe('<div class="cjs-box">cross-module</div>');
+    expect(destroyed).toBe(1);
+    expect(unsubscribed).toBe(1);
+
+    // Unbranded objects with node/destroy are NOT treated as Control instances.
+    let unbrandedDestroyed = 0;
+    const res = renderToString(() => {
+      const unbranded = {
+        node: div({ className: 'plain', txt: 'x' }),
+        destroy() {
+          unbrandedDestroyed++;
+        },
+      };
+      Object.defineProperty(unbranded, 'outerHTML', { value: '<div class="plain">x</div>' });
+      return unbranded as unknown as HTMLElement;
+    });
+    expect(res.html).toBe('<div class="plain">x</div>');
+    expect(unbrandedDestroyed).toBe(0);
+  });
+
+  it('separates explicit and automatic island scopes and avoids global standalone counters', () => {
+    const standalone1 = renderIsland('Card', () => div({ txt: 'one' }));
+    const standalone2 = renderIsland('Card', () => div({ txt: 'two' }));
+    expect(standalone1.html).toContain('data-island-scope="i:Card:a:0"');
+    expect(standalone2.html).toContain('data-island-scope="i:Card:a:0"');
+
+    const ctx = createRenderContext();
+    const auto0 = renderIsland('Card', () => div({ txt: 'a0' }), { context: ctx });
+    const explicit0 = renderIsland('Card', () => div({ txt: 'x0' }), { context: ctx, instanceId: '0' });
+    const auto1 = renderIsland('Card', () => div({ txt: 'a1' }), { context: ctx });
+    expect(auto0.html).toContain('data-island-scope="i:Card:a:0"');
+    expect(explicit0.html).toContain('data-island-scope="i:Card:x:0"');
+    expect(auto1.html).toContain('data-island-scope="i:Card:a:1"');
+
+    const otherCtx = createRenderContext();
+    const otherAuto0 = renderIsland('Card', () => div({ txt: 'b0' }), { context: otherCtx });
+    expect(otherAuto0.html).toContain('data-island-scope="i:Card:a:0"');
   });
 });

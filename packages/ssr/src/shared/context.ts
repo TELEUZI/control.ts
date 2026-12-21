@@ -28,6 +28,31 @@ export function getServerSsrContextProvider(): ContextProvider | undefined {
   return getRegistry().serverProvider;
 }
 
+export function getClientSsrContextProvider(): ContextProvider | undefined {
+  return getRegistry().clientProvider;
+}
+
+export function encodeScopePart(part: string): string {
+  return part.replace(/[%:/]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+}
+
+export function isValidBoundaryScope(scope: string): boolean {
+  if (scope.length === 0 || scope.includes('--')) return false;
+  for (let i = 0; i < scope.length; i++) {
+    const code = scope.charCodeAt(i);
+    if (code <= 0x20 || (code >= 0x7f && code <= 0x9f)) {
+      return false;
+    }
+  }
+  return !/\s/.test(scope);
+}
+
+export function assertValidBoundaryScope(scope: string): void {
+  if (typeof scope !== 'string' || !isValidBoundaryScope(scope)) {
+    throw new RangeError(`Invalid hydration boundary scope: ${JSON.stringify(scope)}`);
+  }
+}
+
 /**
  * Register the server-side SSR context provider (stored on `globalThis` via
  * `Symbol.for` so dual ESM/CJS module copies share one registry).

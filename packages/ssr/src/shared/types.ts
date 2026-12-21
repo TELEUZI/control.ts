@@ -29,6 +29,7 @@ export interface DataSerializer {
 }
 
 export interface SsrPayload<T = unknown> {
+  v?: 1;
   path: string;
   data?: T;
   head?: HeadConfig;
@@ -45,6 +46,7 @@ export interface HydrationMismatch {
   expected?: string;
   actual?: string;
   boundary?: string;
+  node?: Node;
 }
 
 export interface RenderToStringOptions {
@@ -59,11 +61,20 @@ export interface RenderToStringResult {
   nodeCount: number;
 }
 
+export interface RenderContext {
+  /** Allocate the next automatic instance index for an island name within this render context. */
+  nextIslandInstance(name: string): number;
+}
+
 export interface RenderIslandOptions {
   /** Hydration trigger strategy emitted in `data-hydrate`. Defaults to `'load'`. */
   hydrate?: IslandTrigger;
   /** Media query emitted in `data-hydrate-media` when `hydrate === 'media'`. */
   media?: string;
+  /** Optional explicit instance identifier to disambiguate repeated islands of the same name. */
+  instanceId?: string;
+  /** Optional per-request context to disambiguate repeated standalone `renderIsland()` calls. */
+  context?: RenderContext;
   /** JSON-serializable props emitted in `data-island-props`. */
   props?: Record<string, unknown>;
   /** Wrapper element tag name. Defaults to `'div'`. */
