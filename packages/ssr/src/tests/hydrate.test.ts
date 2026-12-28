@@ -1563,6 +1563,41 @@ describe('hydrate (@control.ts/ssr/client)', () => {
     expect(rMid.mismatches).toMatchObject([{ kind: 'text', expected: 'Universe', actual: 'World' }]);
   });
 
+  it('exposes only application cancellation to delegated click handlers during replay', () => {
+    const tpl = document.createElement('template');
+    tpl.innerHTML = renderEventReplayScript(['click', 'input', 'change']);
+    new Function(tpl.content.querySelector('script')!.textContent!)();
+    const build = () => {
+      const wrapper = document.createElement('div');
+      wrapper.appendChild(input({ type: 'checkbox' }));
+      return wrapper;
+    };
+    const root = createContainer(renderToString(build, { hydrate: true }).html);
+    const checkbox = root.querySelector('input')!;
+    checkbox.click();
+    checkbox.click();
+    const seen: string[] = [];
+    hydrate(
+      root,
+      () => {
+        const wrapper = build();
+        wrapper.querySelector('input')!.addEventListener(
+          'click',
+          (event) => {
+            event.returnValue = false;
+          },
+          { once: true },
+        );
+        wrapper.addEventListener('click', (event) => seen.push(`${event.defaultPrevented}/${event.returnValue}`));
+        wrapper.addEventListener('change', () => seen.push('change'));
+        return wrapper;
+      },
+      { replayEvents: replayQueuedEvents },
+    );
+    expect(seen).toEqual(['true/false', 'false/true', 'change']);
+    expect(checkbox.checked).toBe(true);
+  });
+
   it('skips queued input/change when checkbox click is defaultPrevented and preserves external form="id" radio groups', () => {
     const runScriptTag = (html: string): void => {
       const tpl = document.createElement('template');
@@ -2046,8 +2081,10 @@ describe('hydrate (@control.ts/ssr/client)', () => {
     const f1 = c1.querySelector('form')!;
     const i1 = c1.querySelector('input')!;
     const b1 = c1.querySelectorAll('button')[0]!;
-    f1.checkValidity = () => i1.value.length > 0;
+    const invalid = vi.fn();
+    f1.addEventListener('invalid', invalid, true);
     b1.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    expect(invalid).toHaveBeenCalledTimes(1);
     i1.value = 'filled';
 
     let submits1 = 0;
@@ -2075,10 +2112,9 @@ describe('hydrate (@control.ts/ssr/client)', () => {
     const f2 = c2.querySelector('form')!;
     const i2 = c2.querySelector('input')!;
     const b2 = c2.querySelectorAll('button')[0]!;
-    f2.checkValidity = () => i2.value.length > 0;
     b2.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
     i2.value = 'filled';
-    f2.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: b2 }));
+    f2.requestSubmit(b2);
 
     let submits2 = 0;
     hydrate(
@@ -2175,6 +2211,31 @@ describe('hydrate (@control.ts/ssr/client)', () => {
       { replayEvents: replayQueuedEvents },
     );
     expect(submits4).toBe(2);
+
+    // A listener already present during capture cancels the original click.
+    // Neither independent submission belongs to that click.
+    resetEventReplay();
+    runScriptTag(renderEventReplayScript(['click', 'submit']));
+    const container = createContainer(renderToString(buildForm, { hydrate: true }).html);
+    const form = container.querySelector('form')!;
+    const button = form.querySelector('button')!;
+    form.querySelector('input')!.value = 'ok';
+    button.addEventListener('click', (e) => e.preventDefault(), { once: true });
+    button.click();
+    form.requestSubmit();
+    form.requestSubmit(button);
+    const submitters: Array<HTMLElement | null> = [];
+    hydrate(
+      container,
+      () => {
+        const app = buildForm();
+        app.querySelector('button')!.addEventListener('click', (e) => e.preventDefault());
+        app.addEventListener('submit', (e) => submitters.push(e.submitter));
+        return app;
+      },
+      { replayEvents: replayQueuedEvents },
+    );
+    expect(submitters).toEqual([null, button]);
   });
 
   it('preserves user input and focus for text-first insertBefore and preserves existing reused Text nodes', () => {

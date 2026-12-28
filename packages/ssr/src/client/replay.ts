@@ -20,6 +20,7 @@ interface QueuedEvent {
   submitter?: HTMLElement | null;
   __ck?: boolean;
   __ns?: number;
+  defaultPrevented?: boolean;
 }
 
 interface EventReplayHandle {
@@ -103,20 +104,15 @@ function getLabelControl(target: Node, container: HTMLElement): HTMLElement | nu
     : null;
 }
 
-function getSubmitInfo(target: Node, container: HTMLElement): [HTMLElement, HTMLFormElement] | null {
-  const control = (target instanceof Element ? target : target.parentElement)?.closest('button, input');
-  if (!control || !container.contains(control)) return null;
-  if (control instanceof HTMLButtonElement) {
-    return !control.disabled && (control.type === 'submit' || !control.hasAttribute('type')) && control.form
-      ? [control, control.form]
-      : null;
-  }
-  if (control instanceof HTMLInputElement) {
-    return !control.disabled && (control.type === 'submit' || control.type === 'image') && control.form
-      ? [control, control.form]
-      : null;
-  }
-  return null;
+function getSubmitButton(target: Node, container: HTMLElement): HTMLElement | null {
+  const button = (target instanceof Element ? target : target.parentElement)?.closest('button, input');
+  if (!(button instanceof HTMLButtonElement || button instanceof HTMLInputElement)) return null;
+  return container.contains(button) &&
+    !button.disabled &&
+    button.form &&
+    (button.type === 'submit' || button.type === 'image')
+    ? button
+    : null;
 }
 
 function getCheckedRadio(radio: HTMLInputElement): HTMLInputElement | null {
@@ -186,11 +182,10 @@ export function replayQueuedEvents(container: HTMLElement, options: ReplayQueued
   replay.queue.length = 0;
   replay.queue.push(...remaining);
 
-  const doc = container.ownerDocument;
   const skipClicks = new Map<HTMLElement, number>();
   const skipInput = new Map<HTMLElement, number>();
   const skipChange = new Map<HTMLElement, number>();
-  const skipSubmits = new Map<HTMLFormElement, HTMLElement[]>();
+  const skipSubmits = new Map<HTMLElement, number>();
   const savedCheckboxes = new Map<HTMLInputElement, boolean>();
   const logicalChecked = new Map<HTMLInputElement, boolean>();
   const fallbackToggles = new Map<HTMLInputElement, number>();
@@ -224,17 +219,8 @@ export function replayQueuedEvents(container: HTMLElement, options: ReplayQueued
       if (type === 'click' && target instanceof HTMLElement && consumeSkip(skipClicks, target)) continue;
       if (type === 'input' && target instanceof HTMLElement && consumeSkip(skipInput, target)) continue;
       if (type === 'change' && target instanceof HTMLElement && consumeSkip(skipChange, target)) continue;
-      if (type === 'submit' && target instanceof HTMLFormElement) {
-        const pending = skipSubmits.get(target);
-        if (pending?.length) {
-          const submitter = entry.submitter;
-          const idx = pending.findIndex((btn) => !submitter || submitter === btn);
-          if (idx !== -1) {
-            pending.splice(idx, 1);
-            continue;
-          }
-        }
-      }
+      // A submit without a submitter (e.g. requestSubmit()) is independent of button clicks.
+      if (type === 'submit' && entry.submitter && consumeSkip(skipSubmits, entry.submitter)) continue;
 
       if (type === 'click') {
         const checkbox = isEnabledCheckbox(target) ? target : null;
@@ -248,33 +234,26 @@ export function replayQueuedEvents(container: HTMLElement, options: ReplayQueued
         const savedRadio = radio ? getCheckedRadio(radio) : null;
 
         const event = createReplayEvent(entry);
-        const origPrevent = event.preventDefault;
-        const origStopProp = event.stopPropagation;
-        const origStopImmediate = event.stopImmediatePropagation;
+        // Block native activation even when propagation ends in capture. Expose only
+        // the application's cancellation to target and delegated click handlers.
+        event.preventDefault();
         let userPrevented = false;
-        event.preventDefault = function () {
+        event.preventDefault = () => {
           userPrevented = true;
-          origPrevent.call(this);
         };
-        event.stopPropagation = function () {
-          if (event.eventPhase === 1) origPrevent.call(event);
-          origStopProp.call(this);
-        };
-        event.stopImmediatePropagation = function () {
-          origPrevent.call(event);
-          origStopImmediate.call(this);
-        };
-        const blockNative = (): void => {
-          origPrevent.call(event);
-        };
-        target.addEventListener('click', blockNative, false);
-        doc.addEventListener('click', blockNative, false);
+        Object.defineProperties(event, {
+          defaultPrevented: { get: () => userPrevented },
+          returnValue: {
+            get: () => !userPrevented,
+            set: (value: boolean) => {
+              if (!value) userPrevented = true;
+            },
+          },
+        });
         try {
           target.dispatchEvent(event);
           dispatched++;
         } finally {
-          target.removeEventListener('click', blockNative, false);
-          doc.removeEventListener('click', blockNative, false);
           if (checkbox) {
             if (userPrevented) {
               checkbox.checked = prevChecked;
@@ -301,14 +280,9 @@ export function replayQueuedEvents(container: HTMLElement, options: ReplayQueued
               addSkip(skipInput, target as HTMLInputElement);
               addSkip(skipChange, target as HTMLInputElement);
             }
-            if (!entry.__ns) {
-              const submitInfo = getSubmitInfo(labelControl ?? target, container);
-              if (submitInfo) {
-                const [btn, form] = submitInfo;
-                const list = skipSubmits.get(form);
-                if (list) list.push(btn);
-                else skipSubmits.set(form, [btn]);
-              }
+            if (!entry.__ns && !entry.defaultPrevented) {
+              const button = getSubmitButton(labelControl ?? target, container);
+              if (button) addSkip(skipSubmits, button);
             }
           }
         }

@@ -30,9 +30,9 @@ Measured via `pnpm run check:size` (`scripts/check-bundle-size.mjs`, Vite produc
 | `matchRoute` (`@control.ts/router/matcher`)          |          645 |         397 |        600 | PASS   |
 | `createRouter + defineRoute` (`@control.ts/router`)  |        4,490 |       1,946 |      2,100 | PASS   |
 | `hydrate` (`@control.ts/ssr/client`)                 |       11,234 |       4,589 |      4,600 | PASS   |
-| `hydrateIslands` (`@control.ts/ssr/client`)          |       13,874 |       5,551 |      5,600 | PASS   |
-| `hydrate + replay` (`@control.ts/ssr/client`)        |       15,712 |       6,143 |      6,200 | PASS   |
-| `hydrateIslands + replay` (`@control.ts/ssr/client`) |       18,352 |       7,024 |      7,200 | PASS   |
+| `hydrateIslands` (`@control.ts/ssr/client`)          |       13,885 |       5,552 |      5,600 | PASS   |
+| `hydrate + replay` (`@control.ts/ssr/client`)        |       15,209 |       6,007 |      6,200 | PASS   |
+| `hydrateIslands + replay` (`@control.ts/ssr/client`) |       17,860 |       6,901 |      7,200 | PASS   |
 
 - **Tree-shaking check**: `div (@control.ts/min)` vs `div (@control.ts/min/element-tags)` delta is `+0 B` (limit `+32 B`).
 

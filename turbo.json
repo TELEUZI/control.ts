@@ -29,6 +29,11 @@
       "dependsOn": ["build"],
       "cache": true
     },
+    "test:browser": {
+      "dependsOn": ["build"],
+      "env": ["CHROME_BIN"],
+      "cache": false
+    },
     "bench": {
       "dependsOn": ["^build"],
       "cache": false

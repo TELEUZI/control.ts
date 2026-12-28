@@ -480,6 +480,23 @@ describe('hydrateIslands (@control.ts/ssr/client)', () => {
     ctrl2.destroy();
   });
 
+  it('releases a detached island when loading finishes and permits retry after reattachment', async () => {
+    document.body.innerHTML = renderIsland('moved', () => makeCounter({ initial: 0 })).html;
+    const el = document.querySelector<HTMLElement>('[data-control-island]')!;
+    const first = hydrateIslands({ moved: () => Promise.resolve(makeCounter) });
+    el.remove();
+    await Promise.resolve();
+    expect(first.hydrated.size).toBe(0);
+    document.body.append(el);
+    const second = hydrateIslands({ moved: () => makeCounter });
+    expect(second.hydrated.has(el)).toBe(true);
+    first.destroy();
+    const third = hydrateIslands({ moved: () => makeCounter });
+    expect(third.hydrated.size).toBe(0);
+    second.destroy();
+    third.destroy();
+  });
+
   it('does not let a stale rejected loader after stop() release another controller claim', async () => {
     const { html } = renderIsland('race', () => makeCounter({ initial: 0 }), { hydrate: 'load' });
     document.body.innerHTML = html;

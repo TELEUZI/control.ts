@@ -93,7 +93,20 @@ export function renderEventReplayScript(events: readonly string[], options: { no
   if (events.length === 0) return '';
   const serializedEvents = escapeScriptJson(JSON.stringify(events));
   const nonceAttr = options.nonce ? ` nonce="${escapeAttr(options.nonce)}"` : '';
-  return `<script${nonceAttr}>(function(){var q=window.__CONTROL_EVENT_QUEUE__=[],ev=${serializedEvents},r=window.__CONTROL_EVENT_REPLAY__={queue:q,paused:false,stop:function(){for(var j=0;j<ev.length;j++)document.removeEventListener(ev[j],h,true);}};function h(e){if(r.paused||!e.target||!e.target.closest)return;var t=e.target,el=t.closest("[data-ch]");if(!el)return;var isl=t.closest("[data-control-island]");if(isl&&!isl.contains(el))return;if(e.type==="click"){if(t.type==="checkbox")e.__ck=t.checked;var lb=t.closest("label"),sb=t.closest("button,input")||(lb&&lb.control),f=sb&&sb.form;if(f&&!f.noValidate&&!sb.formNoValidate&&(sb.type==="submit"||sb.type==="image")&&f.checkValidity&&!f.checkValidity())e.__ns=1;}q.push(e);if(e.type==="submit")e.preventDefault();}for(var i=0;i<ev.length;i++)document.addEventListener(ev[i],h,true);})();</script>`;
+  return [
+    `<script${nonceAttr}>(function(){var q=window.__CONTROL_EVENT_QUEUE__=[],ev=${serializedEvents},`,
+    'r=window.__CONTROL_EVENT_REPLAY__={queue:q,paused:false,stop:function(){for(var j=0;j<ev.length;j++)document.removeEventListener(ev[j],h,true);}};',
+    'function h(e){if(r.paused||!e.target||!e.target.closest)return;',
+    'var t=e.target,el=t.closest("[data-ch]");if(!el)return;',
+    'var isl=t.closest("[data-control-island]");if(isl&&!isl.contains(el))return;',
+    'if(e.type==="click"){if(t.type==="checkbox")e.__ck=t.checked;',
+    'var lb=t.closest("label"),sb=t.closest("button,input")||(lb&&lb.control),f=sb&&sb.form;',
+    'if(f&&!f.noValidate&&!sb.formNoValidate&&(sb.type==="submit"||sb.type==="image")&&',
+    // Reading ValidityState avoids the extra invalid events caused by checkValidity().
+    'Array.prototype.some.call(f.elements,function(c){return c.willValidate&&c.validity&&!c.validity.valid;}))e.__ns=1;}',
+    'q.push(e);if(e.type==="submit")e.preventDefault();}',
+    'for(var i=0;i<ev.length;i++)document.addEventListener(ev[i],h,true);})();</script>',
+  ].join('');
 }
 
 function defaultTemplate(lang: string): string {
@@ -185,7 +198,7 @@ function findRawTextBlockEnd(input: string, start: number, lowerTag: string): nu
     if (input[lt + 1] === '/' && matchesTagNameAt(input, lt + 2, lowerTag)) {
       const afterName = lt + 2 + lowerTag.length;
       if (afterName < len && isTagDelimiter(input[afterName])) {
-        const gt = input.indexOf('>', afterName);
+        const gt = findOpeningTagEnd(input, afterName);
         return gt === -1 ? len : gt + 1;
       }
     }
@@ -194,200 +207,72 @@ function findRawTextBlockEnd(input: string, start: number, lowerTag: string): nu
   return len;
 }
 
-function isForeignTag(input: string, nameStart: number, len: number): boolean {
-  for (const tag of ['svg', 'math'] as const) {
-    if (matchesTagNameAt(input, nameStart, tag)) {
-      const after = nameStart + tag.length;
-      if (after < len && isTagDelimiter(input[after])) return true;
-    }
-  }
-  return false;
-}
+const headMarker = '<!--ssr-head-->';
+const outletMarker = '<!--ssr-outlet-->';
+const dataMarker = '<!--ssr-data-->';
+const scriptsMarker = '<!--ssr-scripts-->';
+const markers = [headMarker, outletMarker, dataMarker, scriptsMarker];
+const rawTextTags = new Set(['script', 'style', 'textarea', 'title', 'iframe', 'xmp', 'noembed', 'noframes']);
 
-function skipIgnoredBlock(input: string, lt: number, target: string, inForeign: boolean): number {
-  const len = input.length;
-  if (input.startsWith('<!--', lt)) {
-    const commentEnd = input.indexOf('-->', lt + 4);
-    return commentEnd === -1 ? len : commentEnd + 3;
-  }
-  for (const rawTag of ['script', 'style', 'textarea', 'title'] as const) {
-    if (target !== rawTag && matchesTagNameAt(input, lt + 1, rawTag)) {
-      const afterName = lt + 1 + rawTag.length;
-      if (afterName < len && isTagDelimiter(input[afterName])) {
-        const openEnd = findOpeningTagEnd(input, afterName);
-        if (openEnd === -1) return len;
-        if (inForeign && input[openEnd - 1] === '/') return openEnd + 1;
-        return findRawTextBlockEnd(input, openEnd + 1, rawTag);
-      }
-    }
-  }
-  return -1;
-}
-
-function isAsciiAlpha(code: number): boolean {
-  return (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a);
-}
-
-function skipOpeningTag(input: string, lt: number): number {
-  const len = input.length;
-  if (lt + 1 >= len || !isAsciiAlpha(input.charCodeAt(lt + 1))) return -1;
-  let i = lt + 2;
-  while (i < len && !isTagDelimiter(input[i])) i++;
-  if (i >= len) return len;
-  const openEnd = findOpeningTagEnd(input, i);
-  return openEnd === -1 ? len : openEnd + 1;
-}
-
-function advanceForeignClose(input: string, lt: number, depth: number): number {
-  if (depth > 0 && input[lt + 1] === '/' && isForeignTag(input, lt + 2, input.length)) {
-    const closeEnd = input.indexOf('>', lt + 2);
-    if (closeEnd !== -1) return closeEnd + 1;
-  }
-  return -1;
-}
-
-function findPlaceholder(input: string, placeholder: string): number {
-  const len = input.length;
+// Collect offsets only from the original template. All patch types share the
+// same comment, attribute, raw text and foreign content boundaries.
+function scanTemplate(input: string) {
+  const placeholders = new Map<string, number>();
+  let html: OpeningTagMatch | undefined;
+  let body: OpeningTagMatch | undefined;
+  let headClose = -1;
+  let bodyClose = -1;
+  const foreign: string[] = [];
   let i = 0;
-  let foreignDepth = 0;
-
-  while (i < len) {
-    const lt = input.indexOf('<', i);
-    if (lt === -1) return -1;
-
-    if (input.startsWith(placeholder, lt)) {
-      return lt;
-    }
-
-    const skippedTo = skipIgnoredBlock(input, lt, '', foreignDepth > 0);
-    if (skippedTo !== -1) {
-      i = skippedTo;
-      continue;
-    }
-
-    const closeEnd = advanceForeignClose(input, lt, foreignDepth);
-    if (closeEnd !== -1) {
-      foreignDepth--;
-      i = closeEnd;
-      continue;
-    }
-
-    const tagEnd = skipOpeningTag(input, lt);
-    if (tagEnd !== -1) {
-      if (isForeignTag(input, lt + 1, len) && input[tagEnd - 2] !== '/') foreignDepth++;
-      i = tagEnd;
-      continue;
-    }
-
-    i = lt + 1;
-  }
-
-  return -1;
-}
-
-function findOpeningTag(input: string, tagName: string): OpeningTagMatch | null {
-  const target = tagName.toLowerCase();
-  const len = input.length;
-  let i = 0;
-  let foreignDepth = 0;
-
-  while (i < len) {
-    const lt = input.indexOf('<', i);
-    if (lt === -1) return null;
-
-    const skippedTo = skipIgnoredBlock(input, lt, target, foreignDepth > 0);
-    if (skippedTo !== -1) {
-      i = skippedTo;
-      continue;
-    }
-
-    if (matchesTagNameAt(input, lt + 1, target)) {
-      const afterName = lt + 1 + target.length;
-      if (afterName >= len) return null;
-      if (!isTagDelimiter(input[afterName])) {
-        const tagEnd = skipOpeningTag(input, lt);
-        if (tagEnd !== -1 && isForeignTag(input, lt + 1, len) && input[tagEnd - 2] !== '/') foreignDepth++;
-        i = tagEnd !== -1 ? tagEnd : afterName;
-        continue;
-      }
-
-      const closeIdx = findOpeningTagEnd(input, afterName);
-      if (closeIdx === -1) return null;
-      return {
-        start: lt,
-        end: closeIdx + 1,
-        rawAttrs: input.slice(afterName, closeIdx),
-      };
-    }
-
-    const closeEnd = advanceForeignClose(input, lt, foreignDepth);
-    if (closeEnd !== -1) {
-      foreignDepth--;
-      i = closeEnd;
-      continue;
-    }
-
-    const tagEnd = skipOpeningTag(input, lt);
-    if (tagEnd !== -1) {
-      if (isForeignTag(input, lt + 1, len) && input[tagEnd - 2] !== '/') foreignDepth++;
-      i = tagEnd;
-      continue;
-    }
-
-    i = lt + 1;
-  }
-
-  return null;
-}
-
-function findClosingTag(input: string, tagName: string, options: { last?: boolean } = {}): number {
-  const target = tagName.toLowerCase();
-  const len = input.length;
-  let i = 0;
-  let matchIndex = -1;
-  let foreignDepth = 0;
-
-  while (i < len) {
+  while (i < input.length) {
     const lt = input.indexOf('<', i);
     if (lt === -1) break;
-
-    const skippedTo = skipIgnoredBlock(input, lt, target, foreignDepth > 0);
-    if (skippedTo !== -1) {
-      i = skippedTo;
-      continue;
-    }
-
-    if (input[lt + 1] === '/' && matchesTagNameAt(input, lt + 2, target)) {
-      const afterName = lt + 2 + target.length;
-      if (afterName < len && (isAsciiWhitespace(input[afterName]!) || input[afterName] === '>')) {
-        const closeEnd = input.indexOf('>', afterName);
-        if (closeEnd !== -1) {
-          if (!options.last) return lt;
-          matchIndex = lt;
-          i = closeEnd + 1;
-          continue;
-        }
+    if (input.startsWith('<!--', lt)) {
+      const end = input.indexOf('-->', lt + 4);
+      if (end === -1) break;
+      for (const marker of markers) {
+        if (!placeholders.has(marker) && input.startsWith(marker, lt)) placeholders.set(marker, lt);
       }
-    }
-
-    const closeEnd = advanceForeignClose(input, lt, foreignDepth);
-    if (closeEnd !== -1) {
-      foreignDepth--;
-      i = closeEnd;
+      i = end + 3;
       continue;
     }
-
-    const tagEnd = skipOpeningTag(input, lt);
-    if (tagEnd !== -1) {
-      if (isForeignTag(input, lt + 1, len) && input[tagEnd - 2] !== '/') foreignDepth++;
-      i = tagEnd;
+    const inForeign = foreign.length > 0 && foreign.at(-1) !== 'foreignobject';
+    if (inForeign && input.startsWith('<![CDATA[', lt)) {
+      const end = input.indexOf(']]>', lt + 9);
+      if (end === -1) break;
+      i = end + 3;
       continue;
     }
-
-    i = lt + 1;
+    const closing = input[lt + 1] === '/';
+    const start = lt + (closing ? 2 : 1);
+    const first = toAsciiLowerChar(input.charCodeAt(start));
+    if (!(first >= 0x61 && first <= 0x7a)) {
+      i = lt + 1;
+      continue;
+    }
+    let afterName = start + 1;
+    while (afterName < input.length && !isTagDelimiter(input[afterName])) afterName++;
+    const end = findOpeningTagEnd(input, afterName);
+    if (end === -1) break;
+    i = end + 1;
+    const name = input.slice(start, afterName).toLowerCase();
+    if (closing) {
+      if (foreign.at(-1) === name) foreign.pop();
+      else if (name === 'head' && headClose === -1) headClose = lt;
+      else if (name === 'body') bodyClose = lt;
+      continue;
+    }
+    if (name === 'html' || name === 'body') {
+      const match = { start: lt, end: i, rawAttrs: input.slice(afterName, end) };
+      if (name === 'html') html ??= match;
+      else body ??= match;
+    } else if (name === 'svg' || name === 'math' || (inForeign && name === 'foreignobject')) {
+      if (input[end - 1] !== '/') foreign.push(name);
+    } else if (rawTextTags.has(name) && !(inForeign && input[end - 1] === '/')) {
+      i = findRawTextBlockEnd(input, i, name);
+    }
   }
-
-  return matchIndex;
+  return { html, body, headClose, bodyClose, placeholders };
 }
 
 function parseOpeningTagAttrs(rawAttrs: string): ParsedAttr[] {
@@ -498,6 +383,7 @@ export function renderDocument(options: RenderDocumentOptions): string {
   }
   const scriptsHtml = scriptParts.join('\n');
 
+  const index = scanTemplate(template);
   const patches: TemplatePatch[] = [];
 
   const htmlAttrUpdates: Record<string, HeadTagAttrValue> = { ...options.head?.htmlAttrs };
@@ -508,7 +394,7 @@ export function renderDocument(options: RenderDocumentOptions): string {
     htmlAttrUpdates.lang = options.lang;
   }
   if (Object.keys(htmlAttrUpdates).length > 0) {
-    const htmlOpenMatch = findOpeningTag(template, 'html');
+    const htmlOpenMatch = index.html;
     if (htmlOpenMatch) {
       patches.push({
         start: htmlOpenMatch.start,
@@ -519,7 +405,7 @@ export function renderDocument(options: RenderDocumentOptions): string {
   }
 
   if (options.head?.bodyAttrs && Object.keys(options.head.bodyAttrs).length > 0) {
-    const bodyOpenMatch = findOpeningTag(template, 'body');
+    const bodyOpenMatch = index.body;
     if (bodyOpenMatch) {
       patches.push({
         start: bodyOpenMatch.start,
@@ -529,12 +415,11 @@ export function renderDocument(options: RenderDocumentOptions): string {
     }
   }
 
-  const headMarker = '<!--ssr-head-->';
-  const headIdx = findPlaceholder(template, headMarker);
+  const headIdx = index.placeholders.get(headMarker) ?? -1;
   if (headIdx !== -1) {
     patches.push({ start: headIdx, end: headIdx + headMarker.length, replacement: headHtml });
   } else if (headHtml) {
-    const headCloseIdx = findClosingTag(template, 'head');
+    const headCloseIdx = index.headClose;
     if (headCloseIdx !== -1) {
       patches.push({ start: headCloseIdx, end: headCloseIdx, replacement: `${headHtml}\n` });
     } else {
@@ -542,8 +427,7 @@ export function renderDocument(options: RenderDocumentOptions): string {
     }
   }
 
-  const outletMarker = '<!--ssr-outlet-->';
-  const outletIdx = findPlaceholder(template, outletMarker);
+  const outletIdx = index.placeholders.get(outletMarker) ?? -1;
   if (outletIdx !== -1) {
     patches.push({ start: outletIdx, end: outletIdx + outletMarker.length, replacement: options.html });
   } else if (isCustomTemplate) {
@@ -551,16 +435,14 @@ export function renderDocument(options: RenderDocumentOptions): string {
   }
 
   const bodyFallbackParts: string[] = [];
-  const dataMarker = '<!--ssr-data-->';
-  const dataIdx = findPlaceholder(template, dataMarker);
+  const dataIdx = index.placeholders.get(dataMarker) ?? -1;
   if (dataIdx !== -1) {
     patches.push({ start: dataIdx, end: dataIdx + dataMarker.length, replacement: dataHtml });
   } else if (dataHtml) {
     bodyFallbackParts.push(dataHtml);
   }
 
-  const scriptsMarker = '<!--ssr-scripts-->';
-  const scriptsIdx = findPlaceholder(template, scriptsMarker);
+  const scriptsIdx = index.placeholders.get(scriptsMarker) ?? -1;
   if (scriptsIdx !== -1) {
     patches.push({ start: scriptsIdx, end: scriptsIdx + scriptsMarker.length, replacement: scriptsHtml });
   } else if (scriptsHtml) {
@@ -568,7 +450,7 @@ export function renderDocument(options: RenderDocumentOptions): string {
   }
 
   if (bodyFallbackParts.length > 0) {
-    const bodyCloseIdx = findClosingTag(template, 'body', { last: true });
+    const bodyCloseIdx = index.bodyClose;
     if (bodyCloseIdx !== -1) {
       patches.push({
         start: bodyCloseIdx,

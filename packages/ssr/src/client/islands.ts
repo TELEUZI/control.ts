@@ -81,8 +81,12 @@ export function hydrateIslands(
     hydrated.set(el, result.app);
   };
 
-  const fail = (error: unknown, el: HTMLElement, name: string): void => {
+  const release = (el: HTMLElement): void => {
     if (claimed.delete(el) && !hydrated.has(el)) claimedIslands.delete(el);
+  };
+
+  const fail = (error: unknown, el: HTMLElement, name: string): void => {
+    release(el);
     if (options.onError) options.onError(error, el, name);
     else console.error(error);
   };
@@ -100,7 +104,8 @@ export function hydrateIslands(
 
     let started = false;
     const run = (inFlightEvent?: Event): void => {
-      if (started || stopped || destroyed || !isInRoot(root, el)) return;
+      if (started || stopped || destroyed) return;
+      if (!isInRoot(root, el)) return release(el);
       started = true;
 
       let loaded: ReturnType<IslandLoader>;
@@ -125,7 +130,8 @@ export function hydrateIslands(
 
       void Promise.resolve(loaded).then(
         (mod) => {
-          if (stopped || destroyed || !isInRoot(root, el)) return;
+          if (stopped || destroyed) return;
+          if (!isInRoot(root, el)) return release(el);
           try {
             const renderer = typeof mod === 'function' ? mod : mod?.default;
             if (typeof renderer !== 'function') {
@@ -206,12 +212,7 @@ export function hydrateIslands(
     stopped = true;
     for (const cleanup of cleanups) cleanup();
     cleanups.length = 0;
-    for (const el of claimed) {
-      if (!hydrated.has(el)) {
-        claimed.delete(el);
-        claimedIslands.delete(el);
-      }
-    }
+    for (const el of claimed) release(el);
   };
 
   return {

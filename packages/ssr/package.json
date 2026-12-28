@@ -14,9 +14,10 @@
     "clean": "rm -rf .turbo && rm -rf node_modules && rm -rf dist",
     "test": "vitest",
     "test:run": "vitest run",
+    "test:browser": "node browser/run.mjs",
     "coverage": "vitest run --coverage",
-    "lint": "eslint ./src ./type-tests",
-    "lint:fix": "eslint --fix ./src ./type-tests",
+    "lint": "eslint ./src ./type-tests ./browser",
+    "lint:fix": "eslint --fix ./src ./type-tests ./browser",
     "type-check": "tsc --noEmit && tsc -p type-tests/tsconfig.json",
     "bench": "vitest bench --run --passWithNoTests"
   },

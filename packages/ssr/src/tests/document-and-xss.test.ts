@@ -506,6 +506,24 @@ describe('Document rendering, XSS hardening, and universal helpers', () => {
     expect(doc.endsWith('<script type="module" src="/entry.js"></script>\n</body>\n</html>')).toBe(true);
   });
 
+  it('uses the same template boundaries for attributes, markers and fallback tags', () => {
+    const fake = '<html><body><!--ssr-head--><!--ssr-outlet--><!--ssr-data--><!--ssr-scripts--></head></body>';
+    const prefix = `<svg><![CDATA[${fake}]]><title/><foreignObject><iframe/>${fake}</iframe></foreignObject></svg>`;
+    const template = `${prefix}<HTML><head></head><body><!--ssr-outlet--><!--ssr-outlet--></body></HTML>`;
+    const doc = renderDocument({
+      template,
+      html: '<main>OK</main>',
+      lang: 'en',
+      head: { title: 'Real', bodyAttrs: { id: 'real' } },
+      data: { ok: true },
+      scripts: ['/client.js'],
+    });
+    expect(doc.startsWith(prefix)).toBe(true);
+    expect(doc).toContain('<html lang="en"><head><title>Real</title>\n</head>');
+    expect(doc).toContain('<body id="real"><main>OK</main><!--ssr-outlet-->');
+    expect(doc).toContain('{"ok":true}</script>\n<script type="module" src="/client.js"></script>\n</body>');
+  });
+
   it('encodes island scope segments unambiguously to prevent name/instanceId collisions', () => {
     const build = () => div({ txt: 'x' });
     const a = renderIsland('Card', build, { instanceId: 'a:0' });
