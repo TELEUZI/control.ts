@@ -6,3 +6,4 @@ export * as elementTags from './element-tags';
 export * from './factories';
 export * from './mount';
 export * from './utils';
+export { isControl } from './utils/control-registry';

@@ -27,6 +27,7 @@ export type {
   HydrationMismatch,
   HydrationMismatchKind,
   IslandTrigger,
+  RenderContext,
   RenderDocumentOptions,
   RenderIslandOptions,
   RenderToStringOptions,

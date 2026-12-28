@@ -1,11 +1,27 @@
-import { Control } from '@control.ts/control';
+import { type Control, isControl } from '@control.ts/control';
 
+import { encodeScopePart } from '../shared/context';
 import { escapeAttr, isValidTagName } from '../shared/escape';
-import type { RenderIslandOptions, RenderToStringOptions, RenderToStringResult } from '../shared/types';
-import { runWithSsrDocument, runWithSsrDocumentAsync } from './ambient-dom';
+import type { RenderContext, RenderIslandOptions, RenderToStringOptions, RenderToStringResult } from '../shared/types';
+import { getActiveSsrDocument, runWithSsrDocument, runWithSsrDocumentAsync } from './ambient-dom';
 import { HTML_VOID_TAGS, isValidBoundaryScope, SsrDocument, type SsrElement } from './ssr-dom';
 
 type Renderable = Control | HTMLElement | SVGElement | SsrElement;
+
+/**
+ * Create a per-request render context for disambiguating repeated standalone
+ * `renderIsland()` calls without sharing global mutable state.
+ */
+export function createRenderContext(): RenderContext {
+  const counts = new Map<string, number>();
+  return {
+    nextIslandInstance(name: string): number {
+      const current = counts.get(name) ?? 0;
+      counts.set(name, current + 1);
+      return current;
+    },
+  };
+}
 
 const ISLAND_RAW_TEXT_TAGS = new Set([
   'script',
@@ -20,14 +36,14 @@ const ISLAND_RAW_TEXT_TAGS = new Set([
 ]);
 
 function serializeRenderable(result: Renderable): string {
-  if (result instanceof Control) {
+  if (isControl(result)) {
     return result.node.outerHTML;
   }
   return result.outerHTML;
 }
 
 function destroyIfControl(result: Renderable | undefined, shouldDestroy: boolean, hasError: boolean): void {
-  if (!shouldDestroy || !(result instanceof Control)) return;
+  if (!shouldDestroy || !isControl(result) || typeof result.destroy !== 'function') return;
   if (hasError) {
     try {
       result.destroy();
@@ -37,6 +53,19 @@ function destroyIfControl(result: Renderable | undefined, shouldDestroy: boolean
     return;
   }
   result.destroy();
+}
+
+function resolveIslandScope(name: string, instanceId: string | undefined, context: RenderContext | undefined): string {
+  const safeName = encodeScopePart(name);
+  if (instanceId !== undefined) {
+    if (typeof instanceId !== 'string' || !isValidBoundaryScope(instanceId)) {
+      throw new RangeError(`Invalid island instanceId: ${JSON.stringify(instanceId)}`);
+    }
+    return `i:${safeName}:x:${encodeScopePart(instanceId)}`;
+  }
+  const source = context ?? getActiveSsrDocument();
+  const index = source ? source.nextIslandInstance(name) : 0;
+  return `i:${safeName}:a:${index}`;
 }
 
 /**
@@ -98,7 +127,7 @@ export async function renderToStringAsync(
 
 /**
  * Render an interactive island wrapped in `<tag data-control-island="..." data-hydrate="...">`
- * with a scoped hydration boundary (`i:<name>`).
+ * with a scoped hydration boundary (`i:<name>:a:<index>` or `i:<name>:x:<instanceId>`).
  */
 export function renderIsland(
   name: string,
@@ -116,6 +145,7 @@ export function renderIsland(
     throw new Error(`Invalid island wrapper tag: ${JSON.stringify(rawTag)}`);
   }
 
+  const scope = resolveIslandScope(name, options.instanceId, options.context);
   const hydrateMarkers = options.hydrateMarkers ?? true;
   const shouldDestroy = options.destroy ?? true;
 
@@ -125,12 +155,20 @@ export function renderIsland(
     let result: Renderable | undefined;
     let hasError = false;
     try {
-      const innerHtml = doc.runInBoundary(`i:${name}`, () => {
-        result = render();
-        return serializeRenderable(result);
-      });
+      const innerHtml = doc.runInBoundary(
+        scope,
+        () => {
+          result = render();
+          return serializeRenderable(result);
+        },
+        true,
+      );
 
-      const attrs: string[] = [`data-control-island="${escapeAttr(name)}"`, `data-hydrate="${escapeAttr(trigger)}"`];
+      const attrs: string[] = [
+        `data-control-island="${escapeAttr(name)}"`,
+        `data-island-scope="${escapeAttr(scope)}"`,
+        `data-hydrate="${escapeAttr(trigger)}"`,
+      ];
       if (options.media !== undefined) {
         attrs.push(`data-hydrate-media="${escapeAttr(options.media)}"`);
       }

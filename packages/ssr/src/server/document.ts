@@ -93,7 +93,20 @@ export function renderEventReplayScript(events: readonly string[], options: { no
   if (events.length === 0) return '';
   const serializedEvents = escapeScriptJson(JSON.stringify(events));
   const nonceAttr = options.nonce ? ` nonce="${escapeAttr(options.nonce)}"` : '';
-  return `<script${nonceAttr}>(function(){var q=window.__CONTROL_EVENT_QUEUE__=[];function h(e){if(!e.target||!e.target.closest)return;if(!e.target.closest("[data-ch]"))return;q.push(e);if(e.type==="submit")e.preventDefault();}var ev=${serializedEvents};for(var i=0;i<ev.length;i++)document.addEventListener(ev[i],h,true);window.__CONTROL_EVENT_REPLAY__={queue:q,stop:function(){for(var j=0;j<ev.length;j++)document.removeEventListener(ev[j],h,true);}};})();</script>`;
+  return [
+    `<script${nonceAttr}>(function(){var q=window.__CONTROL_EVENT_QUEUE__=[],ev=${serializedEvents},`,
+    'r=window.__CONTROL_EVENT_REPLAY__={queue:q,paused:false,stop:function(){for(var j=0;j<ev.length;j++)document.removeEventListener(ev[j],h,true);}};',
+    'function h(e){if(r.paused||!e.target||!e.target.closest)return;',
+    'var t=e.target,el=t.closest("[data-ch]");if(!el)return;',
+    'var isl=t.closest("[data-control-island]");if(isl&&!isl.contains(el))return;',
+    'if(e.type==="click"){if(t.type==="checkbox")e.__ck=t.checked;',
+    'var lb=t.closest("label"),sb=t.closest("button,input")||(lb&&lb.control),f=sb&&sb.form;',
+    'if(f&&!f.noValidate&&!sb.formNoValidate&&(sb.type==="submit"||sb.type==="image")&&',
+    // Reading ValidityState avoids the extra invalid events caused by checkValidity().
+    'Array.prototype.some.call(f.elements,function(c){return c.willValidate&&c.validity&&!c.validity.valid;}))e.__ns=1;}',
+    'q.push(e);if(e.type==="submit")e.preventDefault();}',
+    'for(var i=0;i<ev.length;i++)document.addEventListener(ev[i],h,true);})();</script>',
+  ].join('');
 }
 
 function defaultTemplate(lang: string): string {
@@ -153,6 +166,7 @@ function isTagDelimiter(ch: string | undefined): boolean {
 
 function findOpeningTagEnd(input: string, afterName: number): number {
   let quote: string | null = null;
+  let afterEquals = false;
   for (let i = afterName; i < input.length; i++) {
     const ch = input[i]!;
     if (quote) {
@@ -161,10 +175,15 @@ function findOpeningTagEnd(input: string, afterName: number): number {
       }
       continue;
     }
-    if (ch === '"' || ch === "'") {
+    if (afterEquals && (ch === '"' || ch === "'")) {
       quote = ch;
+      afterEquals = false;
     } else if (ch === '>') {
       return i;
+    } else if (ch === '=') {
+      afterEquals = true;
+    } else if (!isAsciiWhitespace(ch)) {
+      afterEquals = false;
     }
   }
   return -1;
@@ -179,7 +198,7 @@ function findRawTextBlockEnd(input: string, start: number, lowerTag: string): nu
     if (input[lt + 1] === '/' && matchesTagNameAt(input, lt + 2, lowerTag)) {
       const afterName = lt + 2 + lowerTag.length;
       if (afterName < len && isTagDelimiter(input[afterName])) {
-        const gt = input.indexOf('>', afterName);
+        const gt = findOpeningTagEnd(input, afterName);
         return gt === -1 ? len : gt + 1;
       }
     }
@@ -188,63 +207,72 @@ function findRawTextBlockEnd(input: string, start: number, lowerTag: string): nu
   return len;
 }
 
-function findOpeningTag(input: string, tagName: string): OpeningTagMatch | null {
-  const target = tagName.toLowerCase();
-  const len = input.length;
+const headMarker = '<!--ssr-head-->';
+const outletMarker = '<!--ssr-outlet-->';
+const dataMarker = '<!--ssr-data-->';
+const scriptsMarker = '<!--ssr-scripts-->';
+const markers = [headMarker, outletMarker, dataMarker, scriptsMarker];
+const rawTextTags = new Set(['script', 'style', 'textarea', 'title', 'iframe', 'xmp', 'noembed', 'noframes']);
+
+// Collect offsets only from the original template. All patch types share the
+// same comment, attribute, raw text and foreign content boundaries.
+function scanTemplate(input: string) {
+  const placeholders = new Map<string, number>();
+  let html: OpeningTagMatch | undefined;
+  let body: OpeningTagMatch | undefined;
+  let headClose = -1;
+  let bodyClose = -1;
+  const foreign: string[] = [];
   let i = 0;
-
-  while (i < len) {
+  while (i < input.length) {
     const lt = input.indexOf('<', i);
-    if (lt === -1) return null;
-
+    if (lt === -1) break;
     if (input.startsWith('<!--', lt)) {
-      const commentEnd = input.indexOf('-->', lt + 4);
-      if (commentEnd === -1) return null;
-      i = commentEnd + 3;
+      const end = input.indexOf('-->', lt + 4);
+      if (end === -1) break;
+      for (const marker of markers) {
+        if (!placeholders.has(marker) && input.startsWith(marker, lt)) placeholders.set(marker, lt);
+      }
+      i = end + 3;
       continue;
     }
-
-    if (target !== 'script' && matchesTagNameAt(input, lt + 1, 'script')) {
-      const afterScript = lt + 7;
-      if (afterScript < len && isTagDelimiter(input[afterScript])) {
-        const openEnd = findOpeningTagEnd(input, afterScript);
-        if (openEnd === -1) return null;
-        i = findRawTextBlockEnd(input, openEnd + 1, 'script');
-        continue;
-      }
+    const inForeign = foreign.length > 0 && foreign.at(-1) !== 'foreignobject';
+    if (inForeign && input.startsWith('<![CDATA[', lt)) {
+      const end = input.indexOf(']]>', lt + 9);
+      if (end === -1) break;
+      i = end + 3;
+      continue;
     }
-
-    if (target !== 'style' && matchesTagNameAt(input, lt + 1, 'style')) {
-      const afterStyle = lt + 6;
-      if (afterStyle < len && isTagDelimiter(input[afterStyle])) {
-        const openEnd = findOpeningTagEnd(input, afterStyle);
-        if (openEnd === -1) return null;
-        i = findRawTextBlockEnd(input, openEnd + 1, 'style');
-        continue;
-      }
+    const closing = input[lt + 1] === '/';
+    const start = lt + (closing ? 2 : 1);
+    const first = toAsciiLowerChar(input.charCodeAt(start));
+    if (!(first >= 0x61 && first <= 0x7a)) {
+      i = lt + 1;
+      continue;
     }
-
-    if (matchesTagNameAt(input, lt + 1, target)) {
-      const afterName = lt + 1 + target.length;
-      if (afterName >= len) return null;
-      if (!isTagDelimiter(input[afterName])) {
-        i = afterName;
-        continue;
-      }
-
-      const closeIdx = findOpeningTagEnd(input, afterName);
-      if (closeIdx === -1) return null;
-      return {
-        start: lt,
-        end: closeIdx + 1,
-        rawAttrs: input.slice(afterName, closeIdx),
-      };
+    let afterName = start + 1;
+    while (afterName < input.length && !isTagDelimiter(input[afterName])) afterName++;
+    const end = findOpeningTagEnd(input, afterName);
+    if (end === -1) break;
+    i = end + 1;
+    const name = input.slice(start, afterName).toLowerCase();
+    if (closing) {
+      if (foreign.at(-1) === name) foreign.pop();
+      else if (name === 'head' && headClose === -1) headClose = lt;
+      else if (name === 'body') bodyClose = lt;
+      continue;
     }
-
-    i = lt + 1;
+    if (name === 'html' || name === 'body') {
+      const match = { start: lt, end: i, rawAttrs: input.slice(afterName, end) };
+      if (name === 'html') html ??= match;
+      else body ??= match;
+    } else if (name === 'svg' || name === 'math' || (inForeign && name === 'foreignobject')) {
+      if (input[end - 1] !== '/') foreign.push(name);
+    } else if (rawTextTags.has(name) && !(inForeign && input[end - 1] === '/')) {
+      i = findRawTextBlockEnd(input, i, name);
+    }
   }
-
-  return null;
+  return { html, body, headClose, bodyClose, placeholders };
 }
 
 function parseOpeningTagAttrs(rawAttrs: string): ParsedAttr[] {
@@ -317,15 +345,6 @@ function mergeOpeningTagAttrs(tagName: string, rawAttrs: string, updates: Record
   return `<${tagName} ${attrs.map((entry) => entry.raw).join(' ')}>`;
 }
 
-function findLastMatchIndex(input: string, pattern: RegExp): number {
-  let lastIndex = -1;
-  let match: RegExpExecArray | null;
-  while ((match = pattern.exec(input)) !== null) {
-    lastIndex = match.index;
-  }
-  return lastIndex;
-}
-
 /**
  * Inject rendered HTML, head tags, serialized SSR payload, and optional event replay
  * script into a document template in a single pass over the original template so
@@ -364,6 +383,7 @@ export function renderDocument(options: RenderDocumentOptions): string {
   }
   const scriptsHtml = scriptParts.join('\n');
 
+  const index = scanTemplate(template);
   const patches: TemplatePatch[] = [];
 
   const htmlAttrUpdates: Record<string, HeadTagAttrValue> = { ...options.head?.htmlAttrs };
@@ -374,7 +394,7 @@ export function renderDocument(options: RenderDocumentOptions): string {
     htmlAttrUpdates.lang = options.lang;
   }
   if (Object.keys(htmlAttrUpdates).length > 0) {
-    const htmlOpenMatch = findOpeningTag(template, 'html');
+    const htmlOpenMatch = index.html;
     if (htmlOpenMatch) {
       patches.push({
         start: htmlOpenMatch.start,
@@ -385,7 +405,7 @@ export function renderDocument(options: RenderDocumentOptions): string {
   }
 
   if (options.head?.bodyAttrs && Object.keys(options.head.bodyAttrs).length > 0) {
-    const bodyOpenMatch = findOpeningTag(template, 'body');
+    const bodyOpenMatch = index.body;
     if (bodyOpenMatch) {
       patches.push({
         start: bodyOpenMatch.start,
@@ -395,21 +415,19 @@ export function renderDocument(options: RenderDocumentOptions): string {
     }
   }
 
-  const headMarker = '<!--ssr-head-->';
-  const headIdx = template.indexOf(headMarker);
+  const headIdx = index.placeholders.get(headMarker) ?? -1;
   if (headIdx !== -1) {
     patches.push({ start: headIdx, end: headIdx + headMarker.length, replacement: headHtml });
   } else if (headHtml) {
-    const headCloseMatch = /<\/head>/i.exec(template);
-    if (headCloseMatch) {
-      patches.push({ start: headCloseMatch.index, end: headCloseMatch.index, replacement: `${headHtml}\n` });
+    const headCloseIdx = index.headClose;
+    if (headCloseIdx !== -1) {
+      patches.push({ start: headCloseIdx, end: headCloseIdx, replacement: `${headHtml}\n` });
     } else {
       throw new Error('Custom template has no "<!--ssr-head-->" placeholder or "</head>" tag to inject head content.');
     }
   }
 
-  const outletMarker = '<!--ssr-outlet-->';
-  const outletIdx = template.indexOf(outletMarker);
+  const outletIdx = index.placeholders.get(outletMarker) ?? -1;
   if (outletIdx !== -1) {
     patches.push({ start: outletIdx, end: outletIdx + outletMarker.length, replacement: options.html });
   } else if (isCustomTemplate) {
@@ -417,16 +435,14 @@ export function renderDocument(options: RenderDocumentOptions): string {
   }
 
   const bodyFallbackParts: string[] = [];
-  const dataMarker = '<!--ssr-data-->';
-  const dataIdx = template.indexOf(dataMarker);
+  const dataIdx = index.placeholders.get(dataMarker) ?? -1;
   if (dataIdx !== -1) {
     patches.push({ start: dataIdx, end: dataIdx + dataMarker.length, replacement: dataHtml });
   } else if (dataHtml) {
     bodyFallbackParts.push(dataHtml);
   }
 
-  const scriptsMarker = '<!--ssr-scripts-->';
-  const scriptsIdx = template.indexOf(scriptsMarker);
+  const scriptsIdx = index.placeholders.get(scriptsMarker) ?? -1;
   if (scriptsIdx !== -1) {
     patches.push({ start: scriptsIdx, end: scriptsIdx + scriptsMarker.length, replacement: scriptsHtml });
   } else if (scriptsHtml) {
@@ -434,7 +450,7 @@ export function renderDocument(options: RenderDocumentOptions): string {
   }
 
   if (bodyFallbackParts.length > 0) {
-    const bodyCloseIdx = findLastMatchIndex(template, /<\/body>/gi);
+    const bodyCloseIdx = index.bodyClose;
     if (bodyCloseIdx !== -1) {
       patches.push({
         start: bodyCloseIdx,

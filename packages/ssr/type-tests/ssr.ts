@@ -20,6 +20,22 @@ import {
   SsrRedirectError,
 } from '@control.ts/ssr';
 import {
+  hydrate,
+  hydrateIslands,
+  type HydrateIslandsOptions,
+  type HydrateOptions,
+  type HydrateResult,
+  HydrationMismatchError,
+  type IslandLoader,
+  type IslandRenderer,
+  type IslandsController,
+  readSsrData,
+  type ReadSsrDataOptions,
+  replayQueuedEvents,
+} from '@control.ts/ssr/client';
+import {
+  createRenderContext,
+  type RenderContext,
   renderDocument,
   renderEventReplayScript,
   renderHead,
@@ -68,10 +84,12 @@ void syncCount;
 const asyncResult = renderToStringAsync(async () => new BaseComponent({ tag: 'section', txt: 'async' }));
 void asyncResult;
 
+const renderCtx: RenderContext = createRenderContext();
 const islandResult = renderIsland('counter', () => new BaseComponent({ tag: 'button', txt: '0' }), {
   hydrate: trigger,
   props: { initial: 0 },
   serializer,
+  context: renderCtx,
 });
 void islandResult.html;
 
@@ -99,4 +117,47 @@ export function checkErrors(flag: boolean): void {
   if (!flag) notFound('Missing page');
 }
 
-export { SsrDocument, SsrElement, SsrHtmlElement, SsrNode, SsrNotFoundError, SsrRedirectError, SsrSvgElement };
+export function checkClientTypes(container: HTMLElement): void {
+  const dataOpts: ReadSsrDataOptions = { id: 'DATA', serializer, remove: true };
+  const ssrPayload: SsrPayload<{ count: number }> | null = readSsrData<{ count: number }>(dataOpts);
+  void ssrPayload;
+
+  const hydrateOpts: HydrateOptions = {
+    mismatchStrategy: 'recover',
+    replayEvents: replayQueuedEvents,
+    stopEventReplay: true,
+    onMismatch: (list) => {
+      void list[0]?.kind;
+    },
+    onFallback: (reason) => {
+      void reason;
+    },
+  };
+  const hydrateResult: HydrateResult<BaseComponent<HTMLDivElement>> = hydrate(
+    container,
+    () => new BaseComponent({ tag: 'div', txt: 'ok' }),
+    hydrateOpts,
+  );
+  void hydrateResult.hydrated;
+  void hydrateResult.mismatches;
+  void replayQueuedEvents(container, { stopGlobal: false });
+
+  const renderer: IslandRenderer = (props) => new BaseComponent({ tag: 'div', txt: String(props ?? '') });
+  const loader: IslandLoader = async () => ({ default: renderer });
+  const islandOpts: HydrateIslandsOptions = { root: container, serializer, mismatchStrategy: 'throw' };
+  const controller: IslandsController = hydrateIslands({ counter: loader }, islandOpts);
+  void controller.hydrated;
+  controller.stop();
+  controller.destroy();
+}
+
+export {
+  HydrationMismatchError,
+  SsrDocument,
+  SsrElement,
+  SsrHtmlElement,
+  SsrNode,
+  SsrNotFoundError,
+  SsrRedirectError,
+  SsrSvgElement,
+};

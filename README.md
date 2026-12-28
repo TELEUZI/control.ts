@@ -88,18 +88,63 @@ In this example:
 - The `className` for the button is computed dynamically using `$$`, a computed signal that combines the `'btn'` class with any additional classes provided through the `className` prop.
 - `getValue$` retrieves the current value from either a signal or a plain value.
 
+## SSR & Hydration
+
+Use `renderToString(App, { hydrate: true })` on the server and `hydrate(container, App)` in the browser for a single root. For independently hydrated sections, pair `renderIsland()` with `hydrateIslands()`. Both sides must build the same DOM in the same creation order. Include an explicit `tbody$()` around table rows so the browser parser doesn't insert an extra element.
+
+On the server, share one render context per request so repeated islands get unique scopes and deterministic IDs.
+
+```typescript
+import { createRenderContext, renderDocument, renderIsland } from '@control.ts/ssr/server';
+import { table$, tbody$, td$, tr$ } from '@control.ts/signals';
+
+const Table = () => table$({}, tbody$({}, tr$({}, td$({ txt: 'Ada' }))));
+
+export function renderPage() {
+  const context = createRenderContext();
+  const first = renderIsland('UserTable', Table, { context });
+  const second = renderIsland('UserTable', Table, { context });
+  return renderDocument({
+    html: first.html + second.html,
+    eventReplay: ['click', 'input', 'change', 'submit'],
+    scripts: ['/client.js'],
+  });
+}
+```
+
+In `/client.js`, register the same component under its server name. In an application, share the component module between both entry points.
+
+```typescript
+import { hydrateIslands, replayQueuedEvents } from '@control.ts/ssr/client';
+import { table$, tbody$, td$, tr$ } from '@control.ts/signals';
+
+const Table = () => table$({}, tbody$({}, tr$({}, td$({ txt: 'Ada' }))));
+
+const islands = hydrateIslands({ UserTable: () => Table }, { replayEvents: replayQueuedEvents });
+```
+
+Replay is opt-in on both sides. Include `submit` when capturing form interactions. The capture script prevents navigation, and replay dispatches the captured submit without triggering a second native submission. For multiple roots, set `stopEventReplay: false` on earlier `hydrate()` calls. Islands keep capture active for pending triggers.
+
+Use `islands.stop()` to cancel pending work or `islands.destroy()` to also dispose hydrated controls. If a loader fails, handle the error with `onError` and call `hydrateIslands()` again to retry the unclaimed island.
+
+After building the workspace, run `pnpm --dir packages/ssr run test:browser` to check hydration in headless Chromium. Set `CHROME_BIN` to select a Chrome, Chromium, or Edge executable.
+
 ## Bundle Size
 
 All element and component factories are tree-shakable, so you only pay for the layer you import. Measured consumer bundles (Vite production build, ES2020, minified + gzipped):
 
-| Scenario                                                                              | Minified | Gzipped |
-| ------------------------------------------------------------------------------------- | -------: | ------: |
-| Plain `div()` (`@control.ts/min` or `@control.ts/min/element-tags`)                   |  1,088 B |   538 B |
-| Menu with `mount()` (`@control.ts/min`)                                               |  1,984 B |   935 B |
-| Managed `div$()` (`BaseComponent`, `@control.ts/min`)                                 |  6,080 B | 2,202 B |
-| Reactive `button$()` + `Signal` (`@control.ts/signals`, incl. `@preact/signals-core`) | 12,624 B | 4,326 B |
-| Route matcher `matchRoute()` (`@control.ts/router/matcher`)                           |    645 B |   397 B |
-| Core `createRouter()` + `defineRoute()` (`@control.ts/router`)                        |  4,490 B | 1,946 B |
+| Scenario                                                                                   | Minified | Gzipped |
+| ------------------------------------------------------------------------------------------ | -------: | ------: |
+| Plain `div()` (`@control.ts/min` or `@control.ts/min/element-tags`)                        |  1,088 B |   538 B |
+| Menu with `mount()` (`@control.ts/min`)                                                    |  2,006 B |   951 B |
+| Managed `div$()` (`BaseComponent`, `@control.ts/min`)                                      |  6,100 B | 2,218 B |
+| Reactive `button$()` + `Signal` (`@control.ts/signals`, incl. `@preact/signals-core`)      | 12,644 B | 4,335 B |
+| Route matcher `matchRoute()` (`@control.ts/router/matcher`)                                |    645 B |   397 B |
+| Core `createRouter()` + `defineRoute()` (`@control.ts/router`)                             |  4,490 B | 1,946 B |
+| Client hydration `hydrate()` (`@control.ts/ssr/client`)                                    | 11,234 B | 4,589 B |
+| Island orchestrator `hydrateIslands()` (`@control.ts/ssr/client`)                          | 13,885 B | 5,552 B |
+| Client hydration `hydrate()` + `replayQueuedEvents()` (`@control.ts/ssr/client`)           | 15,209 B | 6,007 B |
+| Island orchestrator `hydrateIslands()` + `replayQueuedEvents()` (`@control.ts/ssr/client`) | 17,860 B | 6,901 B |
 
 Reproduce these measurements and verify bundle budgets locally with:
 

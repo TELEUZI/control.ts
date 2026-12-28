@@ -211,10 +211,10 @@ describe('Document rendering, XSS hardening, and universal helpers', () => {
     expect(() => renderDocument({ template: '<html><body></body></html>', html: '<p>x</p>' })).toThrow(/ssr-outlet/);
   });
 
-  it('exposes cleanup stop hook and optional nonce in renderEventReplayScript', () => {
+  it('exposes cleanup stop hook, paused flag, and optional nonce in renderEventReplayScript', () => {
     const script = renderEventReplayScript(['click', 'input'], { nonce: 'abc"123' });
     expect(script).toContain('<script nonce="abc&quot;123">');
-    expect(script).toContain('window.__CONTROL_EVENT_REPLAY__={queue:q,stop:function()');
+    expect(script).toContain('window.__CONTROL_EVENT_REPLAY__={queue:q,paused:false,stop:function()');
     expect(script).toContain('document.removeEventListener');
   });
 
@@ -406,5 +406,145 @@ describe('Document rendering, XSS hardening, and universal helpers', () => {
     expect(thrownNotFound).toBeInstanceOf(freshErrors.SsrNotFoundError);
     expect(new freshErrors.SsrRedirectError('/other')).toBeInstanceOf(SsrRedirectError);
     expect(new freshErrors.SsrNotFoundError('gone')).toBeInstanceOf(SsrNotFoundError);
+  });
+
+  it('skips comments, <script>, and <style> when locating closing </head> and </body> tags', () => {
+    const template = [
+      '<html>',
+      '<head>',
+      '<!-- </head> -->',
+      '<style>/* </head> */</style>',
+      '<script>const text = "</head>";</script>',
+      '</head>',
+      '<body>',
+      '<!-- </body> -->',
+      '<style>/* </body> */</style>',
+      '<script>const x = "</body>";</script>',
+      '<!--ssr-outlet-->',
+      '</body>',
+      '</html>',
+    ].join('\n');
+
+    const doc = renderDocument({
+      template,
+      html: '<main>ok</main>',
+      head: { title: 'Safe' },
+      data: { ok: true },
+      scripts: ['/app.js'],
+    });
+
+    expect(doc).toContain('<script>const text = "</head>";</script>\n<title>Safe</title>\n</head>');
+    expect(doc).toContain('<script>const x = "</body>";</script>\n<main>ok</main>\n<script id="__CONTROL_SSR_DATA__"');
+    expect(doc.endsWith('<script type="module" src="/app.js"></script>\n</body>\n</html>')).toBe(true);
+  });
+
+  it('ignores placeholders inside script/style/attributes and closing tags inside quoted attributes', () => {
+    const template = [
+      '<html>',
+      '<head>',
+      '<meta name="trap" content="</head>">',
+      '<meta name="outlet-trap" content="<!--ssr-outlet-->">',
+      '<style>/* <!--ssr-outlet--> */</style>',
+      '<script>const x = "<!--ssr-outlet-->";</script>',
+      '</head>',
+      '<body>',
+      '<div data-end="</body>">header</div>',
+      '<div id="app"><!--ssr-outlet--></div>',
+      '</body>',
+      '</html>',
+    ].join('\n');
+
+    const doc = renderDocument({
+      template,
+      html: '<main>REAL</main>',
+      head: { title: 'ContextAware' },
+      data: { ok: true },
+      scripts: ['/entry.js'],
+    });
+
+    expect(doc).toContain('<meta name="trap" content="</head>">');
+    expect(doc).toContain('<script>const x = "<!--ssr-outlet-->";</script>\n<title>ContextAware</title>\n</head>');
+    expect(doc).toContain('<div data-end="</body>">header</div>');
+    expect(doc).toContain('<div id="app"><main>REAL</main></div>');
+    expect(doc.endsWith('<script type="module" src="/entry.js"></script>\n</body>\n</html>')).toBe(true);
+  });
+
+  it('does not treat apostrophes inside unquoted attribute values as opening quoted strings', () => {
+    const template = "<div title=it's></div><!--ssr-outlet-->";
+    const doc = renderDocument({
+      template,
+      html: '<main>OK</main>',
+    });
+    expect(doc).toBe("<div title=it's></div><main>OK</main>");
+  });
+
+  it('ignores placeholders and closing tags inside <textarea> and <title>', () => {
+    const template = [
+      '<html>',
+      '<head>',
+      '<title><!--ssr-outlet--> </head></title>',
+      '</head>',
+      '<body>',
+      '<textarea><!--ssr-outlet--> </body></textarea>',
+      '<div id="app"><!--ssr-outlet--></div>',
+      '</body>',
+      '</html>',
+    ].join('\n');
+
+    const doc = renderDocument({
+      template,
+      html: '<main>REAL</main>',
+      head: { meta: [{ name: 'test', content: '1' }] },
+      data: { ok: true },
+      scripts: ['/entry.js'],
+    });
+
+    expect(doc).toContain('<title><!--ssr-outlet--> </head></title>');
+    expect(doc).toContain('<textarea><!--ssr-outlet--> </body></textarea>');
+    expect(doc).toContain('<meta name="test" content="1">\n</head>');
+    expect(doc).toContain('<div id="app"><main>REAL</main></div>');
+    expect(doc.endsWith('<script type="module" src="/entry.js"></script>\n</body>\n</html>')).toBe(true);
+  });
+
+  it('uses the same template boundaries for attributes, markers and fallback tags', () => {
+    const fake = '<html><body><!--ssr-head--><!--ssr-outlet--><!--ssr-data--><!--ssr-scripts--></head></body>';
+    const prefix = `<svg><![CDATA[${fake}]]><title/><foreignObject><iframe/>${fake}</iframe></foreignObject></svg>`;
+    const template = `${prefix}<HTML><head></head><body><!--ssr-outlet--><!--ssr-outlet--></body></HTML>`;
+    const doc = renderDocument({
+      template,
+      html: '<main>OK</main>',
+      lang: 'en',
+      head: { title: 'Real', bodyAttrs: { id: 'real' } },
+      data: { ok: true },
+      scripts: ['/client.js'],
+    });
+    expect(doc.startsWith(prefix)).toBe(true);
+    expect(doc).toContain('<html lang="en"><head><title>Real</title>\n</head>');
+    expect(doc).toContain('<body id="real"><main>OK</main><!--ssr-outlet-->');
+    expect(doc).toContain('{"ok":true}</script>\n<script type="module" src="/client.js"></script>\n</body>');
+  });
+
+  it('encodes island scope segments unambiguously to prevent name/instanceId collisions', () => {
+    const build = () => div({ txt: 'x' });
+    const a = renderIsland('Card', build, { instanceId: 'a:0' });
+    const b = renderIsland('Card:x', build);
+    const scopeA = /data-island-scope="([^"]+)"/.exec(a.html)?.[1];
+    const scopeB = /data-island-scope="([^"]+)"/.exec(b.html)?.[1];
+    expect(scopeA).toBeTruthy();
+    expect(scopeB).toBeTruthy();
+    expect(scopeA).not.toBe(scopeB);
+  });
+
+  it('handles self-closing SVG/MathML <title/>, <style/>, and <script/> before ssr-outlet', () => {
+    for (const tag of ['title', 'style', 'script'] as const) {
+      const svgTemplate = `<html><body><svg><${tag}/></svg><div><!--ssr-outlet--></div></body></html>`;
+      expect(renderDocument({ template: svgTemplate, html: '<main>App</main>' })).toBe(
+        `<html><body><svg><${tag}/></svg><div><main>App</main></div></body></html>`,
+      );
+      const mathTemplate = `<html><body><math><${tag}/></math><div><!--ssr-outlet--></div></body></html>`;
+      expect(renderDocument({ template: mathTemplate, html: '<main>App</main>' })).toBe(
+        `<html><body><math><${tag}/></math><div><main>App</main></div></body></html>`,
+      );
+    }
   });
 });
