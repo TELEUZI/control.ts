@@ -112,6 +112,7 @@ pnpm run check:size
 - [Getting Started Guide](./docs/getting-started.md) — choosing between plain DOM, `BaseComponent`, and Signals, plus widget embedding & cleanup
 - [Compatibility & Lifecycle Contract](./docs/compatibility-and-lifecycle.md) — public import paths, tree ownership invariants, browser/Node support, and 0.x → 1.0 migration
 - [Benchmarks & Bundle Size](./docs/benchmarks-and-size.md) — bundle budgets and microbenchmark methodology
+- [From feature branch to npm](./.changeset/README.md) — changesets, PR checks, release timing, and first-time package setup
 - [`@control.ts/control`](./packages/control/README.md) — core `Control`, `BaseComponent`, `dom-props`, factory builders, and attachable DnD
 - [`@control.ts/min`](./packages/min/README.md) — typed HTML and `BaseComponent` factories with zero reactivity dependencies
 - [`@control.ts/signals`](./packages/signals/README.md) — Preact Signals bindings, reactive children, and `syncKeyedList`
